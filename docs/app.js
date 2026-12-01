@@ -220,8 +220,8 @@
       nav.push(el('button', { class: 'text-button', type: 'button', text: 'Sign out', onClick: signOut }));
     }
     return el('header', {}, [
-      el('h1', { text: 'Farm Jobs' }),
-      state.worker ? el('p', { text: state.worker.name + (isAdmin() ? ' · admin' : '') }) : el('p', { text: 'Dickson Farm' }),
+      el('img', { class: 'logo', src: 'logo.png', alt: 'Dickson Farm, Hunter, ND', width: '82', height: '72' }),
+      state.worker ? el('p', { text: state.worker.name + (isAdmin() ? ' · admin' : '') }) : null,
       nav.length ? el('nav', {}, nav) : null
     ]);
   }

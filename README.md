@@ -175,6 +175,18 @@ Use two workers, both Active, with different PINs. Give each at least one active
 
 11. **Nothing paid was added.** The running pieces are the Google account Jon already has (Sheet, Apps Script, Drive), GitHub Pages on this public repo, the Linux box that was already there, and the Deere app and token that were already on that box. There is no app-store listing, no new Deere developer app, and no paid host or paid API.
 
+12. **The header shows the Dickson Farm logo.** On the phone, the header mark is the full-color transparent logo, 72 px tall (at least 48). There is clear space around it of at least 8% of that height before the worker name or the nav. It is not stretched or recolored.
+
+13. **Colors match the brand guide.** The header is #0B391D with white text. Primary buttons (Sign in, Check off, Save, Sync from Deere) are #2F6B2B with a white label; while pressed they may turn #0B391D. The page is white and the body text is #030303. Gold #FBC604 is only the header rule and the left edge of a due job, never text on white.
+
+14. **Type matches the brand guide.** Headings are Barlow Condensed 600 or 700. Body text, labels, and buttons are Barlow 400, 500, or 600, loaded from the Google Fonts URL in the brand guide. If that file does not load, headings fall back to Arial Narrow or Helvetica Neue Condensed, and body text to Segoe UI, Roboto, Helvetica Neue, or Arial.
+
+15. **The home-screen icon is the Dickson Farm seal.** On an iPhone, Add to Home Screen uses the 180 px apple-touch icon. On Android, the manifest icons are the 192 and 512 seals, plus the maskable 512 with purpose maskable. They replace the old green check.
+
+16. **Manifest colors.** `theme_color` is #0B391D and `background_color` is #FFFFFF. The theme-color meta tag is #0B391D. Android browser chrome uses that green.
+
+17. **Contrast and tap size.** Text pairings meet WCAG AA. `node --test` runs `test/test_brand.js`, which checks the pairs in `docs/styles.css`. Buttons, nav links, job cards, and fields are at least 48 px tall. On the phone, Sign in, Check off, and the nav links are easy to hit with a thumb.
+
 ## Unit tests
 
 From the repo root:
@@ -184,7 +196,7 @@ node --test
 python3 -m unittest discover -s sync -v
 ```
 
-`node --test` covers the Chicago recurrence rules (acceptance checks 4 and 5, overdue, a second completion in the same period, DST edges, the worker filter) and the Deere merge (no duplicate rows on a second run, Notes and other hand-added columns survive, a vanished id is marked `MissingInDeere` and not deleted). The Python tests cover the config parser, token expiry, and turning Deere's field and equipment JSON into the columns the merge will accept, including following a next-page link and dropping a `notes` field Deere might send.
+`node --test` covers the Chicago recurrence rules (acceptance checks 4 and 5, overdue, a second completion in the same period, DST edges, the worker filter), the Deere merge (no duplicate rows on a second run, Notes and other hand-added columns survive, a vanished id is marked `MissingInDeere` and not deleted), and the brand color pairs plus 48 px tap targets (check 17). The Python tests cover the config parser, token expiry, and turning Deere's field and equipment JSON into the columns the merge will accept, including following a next-page link and dropping a `notes` field Deere might send.
 
 These tests do not call Apps Script, Deere, or a phone.
 

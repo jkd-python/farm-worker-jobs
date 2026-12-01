@@ -1,12 +1,14 @@
-var CACHE = 'farm-jobs-v1';
+var CACHE = 'farm-jobs-v2';
 var FILES = [
   './index.html',
   './app.js',
   './styles.css',
   './config.js',
   './manifest.json',
+  './logo.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png'
 ];
 
