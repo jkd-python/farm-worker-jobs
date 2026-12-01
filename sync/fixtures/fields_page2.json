@@ -1,0 +1,8 @@
+{
+  "links": [
+    {"rel": "self", "uri": "https://sandboxapi.deere.com/platform/organizations/161145/fields?pageOffset=2"}
+  ],
+  "values": [
+    {"id": "fda45e2a-950f-4c8c-8839-cb0d3cd7f080", "name": "Widley Home Qrtr", "archived": false}
+  ]
+}

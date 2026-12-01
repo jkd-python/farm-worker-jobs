@@ -1,0 +1,229 @@
+// Recurrence for weekly (Monday–Sunday) and monthly jobs in America/Chicago.
+// A completion covers one period only: the period NextDueDate already points
+// at. If that period is still ahead of the completion, the date stays put
+// (a second check-off in the same period must not skip a week or a month).
+// If the job is due or overdue, the date moves exactly one period forward.
+
+var Recurrence = (function () {
+  var TZ = 'America/Chicago';
+
+  function pad(n) {
+    n = String(n);
+    return n.length < 2 ? '0' + n : n;
+  }
+
+  function addCalendarDays(year, month, day, delta) {
+    var t = new Date(Date.UTC(year, month - 1, day + delta));
+    return {
+      year: t.getUTCFullYear(),
+      month: t.getUTCMonth() + 1,
+      day: t.getUTCDate()
+    };
+  }
+
+  function tzOffsetMs(utcDate) {
+    var named = new Intl.DateTimeFormat('en-US', {
+      timeZone: TZ,
+      timeZoneName: 'longOffset',
+      year: 'numeric'
+    }).formatToParts(utcDate);
+    var label = '';
+    for (var i = 0; i < named.length; i++) {
+      if (named[i].type === 'timeZoneName') label = named[i].value;
+    }
+    var match = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(label);
+    if (match) {
+      var sign = match[1] === '-' ? -1 : 1;
+      return sign * ((Number(match[2]) * 60) + Number(match[3] || 0)) * 60 * 1000;
+    }
+    var parts = chicagoParts(utcDate);
+    var asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    return asUtc - utcDate.getTime();
+  }
+
+  function chicagoParts(date) {
+    var map = {};
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(date).forEach(function (part) {
+      map[part.type] = part.value;
+    });
+    var hour = Number(map.hour);
+    if (hour === 24) hour = 0;
+    return {
+      year: Number(map.year),
+      month: Number(map.month),
+      day: Number(map.day),
+      hour: hour,
+      minute: Number(map.minute),
+      second: Number(map.second)
+    };
+  }
+
+  function zonedTimeToUtc(year, month, day, hour, minute, second) {
+    var utc = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0);
+    var offset = tzOffsetMs(new Date(utc));
+    var result = utc - offset;
+    var offset2 = tzOffsetMs(new Date(result));
+    if (offset2 !== offset) result = utc - offset2;
+    return new Date(result);
+  }
+
+  function atChicago(year, month, day, hour, minute, second) {
+    return zonedTimeToUtc(year, month, day, hour || 0, minute || 0, second || 0);
+  }
+
+  function formatYMD(date) {
+    var parts = chicagoParts(date);
+    return parts.year + '-' + pad(parts.month) + '-' + pad(parts.day);
+  }
+
+  function isDate(value) {
+    return Object.prototype.toString.call(value) === '[object Date]' && !isNaN(value.getTime());
+  }
+
+  // Sheet date-only cells often come back as midnight UTC. That instant is
+  // the previous evening in Chicago, so use the UTC calendar date for those.
+  function dateCellToDue(value) {
+    if (isDate(value)) {
+      if (value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0) {
+        return value.getUTCFullYear() + '-' + pad(value.getUTCMonth() + 1) + '-' + pad(value.getUTCDate());
+      }
+      return formatYMD(value);
+    }
+    var text = String(value == null ? '' : value).trim();
+    var match = /^(\d{4}-\d{2}-\d{2})$/.exec(text);
+    if (match) return match[1];
+    if (!text) return '';
+    var parsed = Date.parse(text);
+    if (isNaN(parsed)) return '';
+    return formatYMD(new Date(parsed));
+  }
+
+  function parseWhen(value) {
+    if (isDate(value)) return new Date(value.getTime());
+    if (typeof value === 'number' && isFinite(value)) return new Date(value);
+    var text = String(value == null ? '' : value).trim();
+    var day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (day) return zonedTimeToUtc(Number(day[1]), Number(day[2]), Number(day[3]), 0, 0, 0);
+    var parsed = Date.parse(text);
+    if (isNaN(parsed)) throw new Error('Bad date: ' + text);
+    return new Date(parsed);
+  }
+
+  function normalizeFrequency(frequency) {
+    var value = String(frequency || '').trim().toLowerCase();
+    if (value !== 'weekly' && value !== 'monthly') {
+      throw new Error('Frequency must be weekly or monthly');
+    }
+    return value;
+  }
+
+  function periodStart(frequency, when) {
+    var freq = normalizeFrequency(frequency);
+    var instant = parseWhen(when);
+    var parts = chicagoParts(instant);
+    if (freq === 'monthly') return zonedTimeToUtc(parts.year, parts.month, 1, 0, 0, 0);
+    var sun0 = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+    var daysSinceMonday = (sun0 + 6) % 7;
+    var monday = addCalendarDays(parts.year, parts.month, parts.day, -daysSinceMonday);
+    return zonedTimeToUtc(monday.year, monday.month, monday.day, 0, 0, 0);
+  }
+
+  function nextPeriodStart(frequency, periodStartInstant) {
+    var freq = normalizeFrequency(frequency);
+    var parts = chicagoParts(periodStartInstant);
+    if (freq === 'monthly') {
+      var month = parts.month + 1;
+      var year = parts.year;
+      if (month === 13) {
+        month = 1;
+        year += 1;
+      }
+      return zonedTimeToUtc(year, month, 1, 0, 0, 0);
+    }
+    var next = addCalendarDays(parts.year, parts.month, parts.day, 7);
+    return zonedTimeToUtc(next.year, next.month, next.day, 0, 0, 0);
+  }
+
+  function classifyJob(frequency, nextDue, now) {
+    var freq = normalizeFrequency(frequency);
+    var dueText = dateCellToDue(nextDue);
+    if (!dueText) return 'due';
+    var dueStart = periodStart(freq, dueText).getTime();
+    var nowStart = periodStart(freq, now).getTime();
+    if (dueStart > nowStart) return 'upcoming';
+    if (dueStart < nowStart) return 'overdue';
+    return 'due';
+  }
+
+  function nextDueAfterCompletion(frequency, completedAt, currentNextDue) {
+    var freq = normalizeFrequency(frequency);
+    var completionStart = periodStart(freq, completedAt);
+    var dueText = dateCellToDue(currentNextDue);
+    var scheduledStart = dueText ? periodStart(freq, dueText) : completionStart;
+    if (scheduledStart.getTime() > completionStart.getTime()) return formatYMD(scheduledStart);
+    return formatYMD(nextPeriodStart(freq, scheduledStart));
+  }
+
+  function isActiveValue(value) {
+    if (value === true) return true;
+    var text = String(value == null ? '' : value).trim().toLowerCase();
+    return text === 'true' || text === 'yes' || text === 'y' || text === '1';
+  }
+
+  function selectWorkerJobs(jobs, workerId, now) {
+    var week = [];
+    var month = [];
+    (jobs || []).forEach(function (job) {
+      if (!job || String(job.assignee) !== String(workerId)) return;
+      if (!isActiveValue(job.active)) return;
+      var freq;
+      try {
+        freq = normalizeFrequency(job.frequency);
+      } catch (err) {
+        return;
+      }
+      var status = classifyJob(freq, job.nextDueDate, now);
+      if (status === 'upcoming') return;
+      var copy = {};
+      Object.keys(job).forEach(function (key) { copy[key] = job[key]; });
+      copy.frequency = freq;
+      copy.status = status;
+      if (freq === 'weekly') week.push(copy);
+      else month.push(copy);
+    });
+    function rank(status) { return status === 'overdue' ? 0 : 1; }
+    function byStatus(a, b) {
+      var diff = rank(a.status) - rank(b.status);
+      if (diff) return diff;
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    }
+    week.sort(byStatus);
+    month.sort(byStatus);
+    return { week: week, month: month };
+  }
+
+  return {
+    TZ: TZ,
+    atChicago: atChicago,
+    formatYMD: formatYMD,
+    dateCellToDue: dateCellToDue,
+    periodStart: periodStart,
+    classifyJob: classifyJob,
+    nextDueAfterCompletion: nextDueAfterCompletion,
+    isActiveValue: isActiveValue,
+    selectWorkerJobs: selectWorkerJobs
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Recurrence;
+}

@@ -1,0 +1,22 @@
+{
+  "total": 2,
+  "values": [
+    {
+      "id": "machine-1",
+      "name": "8420",
+      "principalId": "principal-1",
+      "category": {"name": "Tractor", "id": "cat-1"},
+      "type": {"name": "4WD"},
+      "archived": false,
+      "notes": "shop note that must not be sent as a column"
+    },
+    {
+      "equipmentId": "implement-9",
+      "equipmentName": "1770 Planter",
+      "principal_id": "principal-9",
+      "equipmentCategory": "Planter",
+      "equipmentType": "Drawn",
+      "archived": "false"
+    }
+  ]
+}

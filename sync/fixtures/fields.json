@@ -1,0 +1,11 @@
+{
+  "links": [
+    {"rel": "self", "uri": "https://sandboxapi.deere.com/platform/organizations/161145/fields"},
+    {"rel": "nextPage", "uri": "https://sandboxapi.deere.com/platform/organizations/161145/fields?pageOffset=2"}
+  ],
+  "total": 2,
+  "values": [
+    {"id": "090dbefc-7d8f-4cef-b23a-ea073bf6dadc", "name": "Home Farm - NE Qrtr.", "archived": false, "notes": "ignore me"},
+    {"id": "72afadd8-fd02-4092-b385-b29d4ce122ca", "name": "Berg's South", "archived": true}
+  ]
+}
