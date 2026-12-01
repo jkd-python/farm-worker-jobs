@@ -1,3 +1,2 @@
-// Paste the Apps Script web app URL (it ends in /exec) after you deploy.
-// Leave this empty until then. Do not put the sync secret in this file.
-window.FARM_JOBS_API_URL = '';
+// Apps Script web app URL. Do not put the sync secret in this file.
+window.FARM_JOBS_API_URL = 'https://script.google.com/macros/s/AKfycbxD1zlz5ak6KcXSTBoLI3FdrNWFCry9tOCETlgPLl7Hu4uc_kJAMuLgAhqMQnHOl5GG/exec';

@@ -49,6 +49,12 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
    Confirm if clasp asks to overwrite the files that Apps Script created. The files in `apps-script/` are the whole project.
 
+   `clasp create-script --parentId` writes a full `.clasp.json` and replaces `apps-script/appsscript.json` with Google's default, which drops the web app access settings. Restore the repo copy before `clasp push`:
+
+   ```bash
+   git checkout -- apps-script/appsscript.json
+   ```
+
 5. Deploy the web app. In the Apps Script editor: **Deploy → New deployment → gear icon → Web app**.
 
    - Execute as: **Me**
