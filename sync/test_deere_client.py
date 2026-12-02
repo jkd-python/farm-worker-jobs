@@ -183,5 +183,19 @@ class SyncRunTests(unittest.TestCase):
             second.release()
 
 
+class EngineHoursTests(unittest.TestCase):
+    def test_read_only_url_and_newest_measurement(self):
+        self.assertEqual(deere_client.engine_hours_url('a/b'),
+                         'https://sandboxapi.deere.com/platform/machines/a%2Fb/engineHours?lastKnown=true')
+        payload = {'values': [
+            {'timestamp': '2026-12-01T10:00:00Z', 'reading': {'valueAsDouble': 14.25}},
+            {'timestamp': '2026-12-02T10:00:00Z', 'reading': {'valueAsDouble': 0}},
+        ]}
+        self.assertEqual(deere_client.latest_engine_hours(payload),
+                         {'engineHours': 0, 'engineHoursAt': '2026-12-02T10:00:00+00:00'})
+        self.assertEqual(deere_client.latest_engine_hours({'values': []}),
+                         {'engineHours': None, 'engineHoursAt': ''})
+
+
 if __name__ == '__main__':
     unittest.main()

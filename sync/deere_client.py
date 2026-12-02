@@ -25,6 +25,7 @@ If no expiry is present, the access token is refreshed before use.
 """
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -585,7 +586,7 @@ def fetch_all(start_url, getter, limit_pages=50):
     return out
 
 
-def get_deere(url, auth_header, accepts, timeout=60, sleeper=time.sleep):
+def get_deere(url, auth_header, accepts, timeout=60, sleeper=time.sleep, empty_statuses=()):
     last = ''
     for accept in accepts:
         status, payload, text = request_json(url, headers={
@@ -605,11 +606,48 @@ def get_deere(url, auth_header, accepts, timeout=60, sleeper=time.sleep):
                 'Accept': accept,
                 'User-Agent': USER_AGENT,
             }, timeout=timeout)
+        if status in empty_statuses:
+            return {'values': []}
         if status >= 400 or payload is None:
             host = urllib.parse.urlparse(url).netloc
             raise SyncError('Deere HTTP %s from %s: %s' % (status, host, redact(text)[:300]))
         return payload
     raise SyncError('Deere rejected the Accept header: %s' % redact(last)[:200])
+
+
+def engine_hours_url(principal_id):
+    return DEFAULT_BASE_URL + '/machines/' + urllib.parse.quote(str(principal_id), safe='') + '/engineHours?lastKnown=true'
+
+
+def latest_engine_hours(payload):
+    """Return the newest timestamped Deere reading, including a reading of zero."""
+    if isinstance(payload, dict) and 'values' not in payload:
+        readings = [payload]
+    else:
+        readings = extract_values(payload)
+    latest = None
+    for record in readings:
+        timestamp = first_text(record, ('timestamp', 'reportTime', 'reportDate', 'time', 'measurementTime', 'date'))
+        reading = record.get('reading', record.get('engineHours', {}))
+        if isinstance(reading, dict):
+            timestamp = timestamp or first_text(reading, ('timestamp', 'reportTime', 'time'))
+            reading = reading.get('reading', reading)
+        if isinstance(reading, dict):
+            reading = reading.get('valueAsDouble', reading.get('valueAsInteger', reading.get('value')))
+        try:
+            when = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            hours = float(reading)
+        except (TypeError, ValueError):
+            continue
+        if when.tzinfo is None or not math.isfinite(hours) or hours < 0 or isinstance(reading, bool):
+            continue
+        if latest is None or when > latest[0]:
+            latest = (when, hours)
+    if latest is None:
+        if readings:
+            raise SyncError('Unrecognized engine hours response')
+        return {'engineHours': None, 'engineHoursAt': ''}
+    return {'engineHours': latest[1], 'engineHoursAt': latest[0].isoformat()}
 
 
 def post_apps_script(url, payload, timeout=180):

@@ -20,6 +20,7 @@ import os
 import sys
 import time
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 import deere_client
 from deere_client import (
@@ -32,6 +33,8 @@ from deere_client import (
     SyncError,
     TokenError,
     equipment_url,
+    engine_hours_url,
+    latest_engine_hours,
     fetch_all,
     fields_url,
     get_deere,
@@ -124,6 +127,28 @@ def report_failure(args, err):
         log('Could not write the sync error back to the sheet: %s' % report_err)
 
 
+def attach_engine_hours(equipment, auth_header):
+    def read(principal):
+        try:
+            payload = get_deere(engine_hours_url(principal), auth_header, FIELD_ACCEPTS,
+                                timeout=15, empty_statuses=(204, 404))
+            return latest_engine_hours(payload)
+        except SyncError:
+            # Omit failed reads so a transient outage does not clear a previous meter reading.
+            return None
+
+    principals = list(dict.fromkeys(row['principalId'] for row in equipment if row.get('principalId')))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        readings = dict(zip(principals, pool.map(read, principals)))
+    for row in equipment:
+        reading = readings.get(row.get('principalId'))
+        if reading is not None:
+            row.update(reading)
+    failed = sum(reading is None for reading in readings.values())
+    if failed:
+        log('Engine hours requests failed for %s machines; previous readings kept.' % failed)
+
+
 def run_sync(args):
     header, cfg, skipped = deere_client.ensure_access_header(args.tokens, args.config)
     if skipped:
@@ -135,6 +160,7 @@ def run_sync(args):
         equip_raw = fetch_all(equipment_url(org, args.equipment_url), lambda url: get_deere(url, header, EQUIP_ACCEPTS))
         fields = [row for row in (normalize_field(item) for item in fields_raw) if row['deereId']]
         equipment = [row for row in (normalize_equipment(item) for item in equip_raw) if row['deereId']]
+        attach_engine_hours(equipment, header)
         result = post_apps_script(args.api_url, {
             'action': 'syncUpsert',
             'secret': args.secret,

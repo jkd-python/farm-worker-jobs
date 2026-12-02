@@ -38,9 +38,9 @@ var FIELD_NAMES = [
 var HEADERS = {
   Workers: ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil', 'Deleted'],
   Fields: ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
-  Equipment: ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName', 'DisplayNameEdited', 'Model'],
-  Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignees', 'Active', 'NextDueDate', 'Notes', 'DueDate'],
-  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle'],
+  Equipment: ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName', 'DisplayNameEdited', 'Model', 'EngineHours', 'EngineHoursAt'],
+  Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignees', 'Active', 'NextDueDate', 'Notes', 'DueDate', 'IntervalHours', 'LastDoneHours'],
+  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle', 'HoursAtCompletion'],
   Settings: ['SyncRequested', 'LastDeereSyncAt', 'LastDeereSyncStatus', 'LastDeereSyncCounts']
 };
 

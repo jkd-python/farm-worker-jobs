@@ -31,6 +31,7 @@ function fixture() {
   };
   const context = vm.createContext({
     Date: FixedDate, Recurrence, HEADERS, Merge,
+    Utilities: { getUuid: () => 'test-uuid-123456789' },
     readSheet_: tab => ({ rows: tabs[tab].map(row => ({ ...row })) }),
     readColumns_: (tab, columns) => ({
       rows: tabs[tab].map((row, index) => ({
@@ -160,4 +161,36 @@ test('incoming equipment model and make use bounded strings and stay off fields'
   const field = context.normalizeIncoming_(raw, false);
   assert.equal(Object.hasOwn(field, 'model'), false);
   assert.equal(Object.hasOwn(field, 'make'), false);
+});
+
+test('hours validation, shared completion, manual fallback and admin correction', () => {
+  const { tabs, call } = fixture();
+  tabs.Equipment.push({ DeereEquipmentId: 'm', DisplayName: 'Tractor', EngineHours: '100' });
+  const input = { title: 'Service', frequency: 'hours', assignees: 'a,b' };
+  assert.equal(call('saveJob', 'admin', { ...input, intervalHours: 100 }).ok, false);
+  assert.equal(call('saveJob', 'admin', { ...input, equipmentTag: 'm', intervalHours: 0 }).ok, false);
+  const { jobId } = call('saveJob', 'admin', { ...input, equipmentTag: 'm', intervalHours: 100 });
+  assert.ok(jobId);
+  const job = tabs.Jobs.find(row => row.JobID === jobId);
+  const view = worker => call('myJobs', worker).jobs.find(item => item.jobId === jobId);
+  assert.equal(view('a').engineHours, 100);
+  assert.equal(view('b').intervalHours, 100);
+  assert.equal(view('c'), undefined);
+  assert.equal(view('admin').equipmentLabel, 'Tractor');
+  const check = { jobId, scheduleKey: 'hours:', completionId: 'hours-first' };
+  assert.equal(call('complete', 'a', { ...check, hoursAtCompletion: 999 }).ok, true);
+  assert.equal(tabs.Completions[0].HoursAtCompletion, 100);
+  assert.equal(tabs.Completions[0].WorkerName, 'Worker A');
+  assert.equal(view('b').lastDoneHours, 100);
+  assert.equal(call('complete', 'b', { ...check, completionId: 'hours-retry' }).duplicate, true);
+  assert.equal(call('editCompletionHours', 'a', { completionId: check.completionId, hoursAtCompletion: 90 }).ok, false);
+  assert.equal(call('editCompletionHours', 'admin', { completionId: check.completionId, hoursAtCompletion: 90 }).ok, true);
+  assert.equal(job.LastDoneHours, 90);
+  tabs.Equipment[0].EngineHours = '';
+  assert.equal(view('a').engineHours, null);
+  const manual = { jobId, scheduleKey: 'hours:90', completionId: 'hours-manual', hoursAtCompletion: 200 };
+  assert.equal(call('complete', 'a', manual).ok, false);
+  assert.equal(call('complete', 'admin', manual).ok, true);
+  assert.equal(job.LastDoneHours, 200);
+  assert.equal(tabs.Completions[1].HoursAtCompletion, 200);
 });

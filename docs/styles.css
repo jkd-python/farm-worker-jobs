@@ -269,3 +269,11 @@ button.danger {
   color: #FFFFFF;
   background: #9F2222;
 }
+
+.today-section h3 {
+  font: 700 1.35rem "Barlow Condensed", "Arial Narrow", "Helvetica Neue Condensed", sans-serif;
+  margin-bottom: 0.4rem;
+}
+.today-section.overdue h3, .card.overdue, .tag.overdue { color: #B42318; }
+.card.overdue { border-left-color: #B42318; }
+.hours-edit input { margin-top: 0.3rem; }

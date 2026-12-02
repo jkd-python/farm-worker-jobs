@@ -5,7 +5,7 @@ var Merge = (function () {
   var FIELD_KEY = 'DeereFieldId';
   var EQUIPMENT_KEY = 'DeereEquipmentId';
   var FIELD_COLUMNS = ['Name', 'Archived', 'LastSyncedAt'];
-  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model'];
+  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model', 'EngineHours', 'EngineHoursAt'];
 
   function text(value) {
     if (value == null) return '';
@@ -39,6 +39,11 @@ var Merge = (function () {
 
   function applyDeere(row, inc, columns, nowIso) {
     var values = columnValues(inc, nowIso);
+    if (Object.prototype.hasOwnProperty.call(inc, 'engineHours') &&
+        (!row.EngineHoursAt || !inc.engineHoursAt || Date.parse(inc.engineHoursAt) >= Date.parse(row.EngineHoursAt))) {
+      values.EngineHours = inc.engineHours == null ? '' : inc.engineHours;
+      values.EngineHoursAt = inc.engineHoursAt || '';
+    }
     columns.forEach(function (column) {
       if (Object.prototype.hasOwnProperty.call(values, column)) row[column] = values[column];
     });

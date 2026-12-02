@@ -10,18 +10,18 @@ An Apps Script web app does not load as the top window. `script.google.com` redi
 
 So this repo splits the work:
 
-- `docs/` is a static PWA (manifest, service worker, icons, the screens, IndexedDB queue). Host it on **GitHub Pages** from this public repo. Pages is free. No other host.
+- `docs/` is a static PWA (manifest, service worker, icons, the screens, IndexedDB queue). Cloudflare Workers serves it as static assets on the free plan at https://jobs.dicksonfarm.workers.dev.
 - `apps-script/` is the bound script. Deploy it as a web app that answers JSON. The phone posts with `Content-Type: text/plain` so the browser does not send a CORS preflight (Apps Script does not answer OPTIONS). The script runs as Jon and reads and writes the Sheet and the Job Photos folder.
 - `sync/` runs on the Linux box, where the Deere token already lives. Apps Script cannot use that token or Deere's localhost redirect.
 
-Open the Pages URL on the phone, not the `/exec` URL. The `/exec` URL is only the API. Visiting it in a browser shows a one-line note.
+Open the Cloudflare URL on the phone, not the `/exec` URL. The `/exec` URL is only the API. Visiting it in a browser shows a one-line note.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `apps-script/` | Bound Apps Script project, pushed with clasp |
-| `docs/` | The PWA GitHub Pages serves |
+| `docs/` | The PWA Cloudflare Workers serves |
 | `sync/deere_sync.py` | Deere pull. One-shot or poll |
 | `test/` | Recurrence and sheet-merge tests (`node --test`) |
 | `sync/test_deere_client.py` | Config, token, and Deere payload tests |
@@ -102,7 +102,7 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
    Commit and push that file. Do not put `SYNC_SECRET` in it. The URL is public. Crew sign-in is name-only. Use an admin PIN that you do not use anywhere else.
 
-10. On GitHub, open **Settings → Pages → Deploy from a branch**. Branch `main`, folder **`/docs`**, Save. The site is `https://<owner>.github.io/<repo>/`. Wait until Pages says it is published, then open that URL. Open the site and verify that the first screen asks “Who are you?”
+10. In Cloudflare Workers Builds, connect `jkd-python/farm-worker-jobs` to `jobs` with production branch `main`, root `/`, no build command, and deploy command `npx wrangler deploy`. The root `wrangler.jsonc` serves `docs/`. Verify sign-in at https://jobs.dicksonfarm.workers.dev.
 
 11. On the Linux box, clone this repo (example path `/home/box/farm-worker-jobs`). The Deere token and config are already on the box. Do not copy them into the repo.
 
@@ -148,7 +148,7 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
 ## Phone use
 
-Open the Pages URL in the phone browser while you have a signal, sign in, and let My jobs load once. That stores the app and the job list on the phone. Check-off, note, and photo are saved in IndexedDB and sent when the browser is back online. The page tries immediately on reconnect, again when you bring the app to the front, and every 15 seconds while it is open. One photo per check-off (the sheet has one `PhotoLink` cell). The phone shrinks it to about 2000 px on the long edge and 3 MB or less before upload. The file goes in Job Photos and the link is stored on the completion.
+Open the Cloudflare URL in the phone browser while you have a signal, sign in, and let My jobs load once. That stores the app and the job list on the phone. Check-off, note, and photo are saved in IndexedDB and sent when the browser is back online. The page tries immediately on reconnect, again when you bring the app to the front, and every 15 seconds while it is open. One photo per check-off (the sheet has one `PhotoLink` cell). The phone shrinks it to about 2000 px on the long edge and 3 MB or less before upload. The file goes in Job Photos and the link is stored on the completion.
 
 Select one or more workers in the job form. In the Sheet, enter their worker IDs separated by commas in `Assignees`. An empty cell means Unassigned. A check-off by one assignee counts for everyone and records who did the work.
 
@@ -164,7 +164,7 @@ Run against a test deployment with two crew accounts, two admin accounts, and jo
 4. Complete a weekly job and a monthly job. Verify the next Monday and the first of the next month, respectively, in Chicago time. Retry a completion and verify the date does not advance again.
 5. Create a one-time job with a past due date and one due today. Check the former is overdue and the latter is due. Complete both and reload. Both stay out of My jobs and have blank NextDueDate.
 6. Run a Deere sync twice on the box. Check for 31 fields and the shop's expected machines and implements, with no duplicates. Edit a display name in Lists before the second sync. Verify it survives and is used in Jobs, My jobs, and job detail. Include a Sheet job with an unresolved tag and verify its raw key stays hidden. Check People and Lists for source names, IDs, serials, and hashes as well.
-7. Verify the header, buttons, fonts, logo, icons, manifest colors, and contrast against the Dickson Farm Brand Guide. Add the app to the home screen using iOS Safari and Android Chrome and launch it from the Dickson Farm icon. The repo uses GitHub Pages, Apps Script, Sheets, the existing Drive quota, and the existing Deere sync box.
+7. Verify the header, buttons, fonts, logo, icons, manifest colors, and contrast against the Dickson Farm Brand Guide. Add the app to the home screen using iOS Safari and Android Chrome and launch it from the Dickson Farm icon. The repo uses Cloudflare Workers, Apps Script, Sheets, the existing Drive quota, and the existing Deere sync box.
 8. For checks 20–24, open each delete dialog, verify the item name, red Delete and Cancel, and cancel first. Delete a worker and a job with history, then verify removal from the Sheet, the app, and pickers. Verify the saved history still shows the names and timestamp. Test reassignment and Unassigned, and verify Inactive keeps the row. Verify self-deletion and deletion of the last active admin are blocked.
 9. For checks 25–27, assign a job to A and B. Verify it appears for both and stays off C’s list. Check it off as A and refresh B’s list. Verify the record names A. Delete A and verify another shared job is still assigned to B.
 10. For checks 9 and 28, verify Add and Edit each show exactly One-time, Weekly, and Monthly. Try saving One-time with no due date. Set a due date, then verify overdue status and that the job stays completed on reload.
@@ -189,8 +189,15 @@ These tests do not call Apps Script, Deere, or a phone.
 - The first sync fills `DeereFieldId` when the placeholder name matches exactly. Use section 9's suggested jobs as a starting point when adding your own.
 - If Ops Center renamed a field after 30 Nov 2026, the placeholder will not match. The sync adds the new row and leaves the placeholder (it does not delete). Move `Notes` by hand and delete the leftover placeholder on the Fields tab.
 - One photo per check-off, because Completions has one `PhotoLink` cell.
-- GitHub Pages is not turned on by the code. Jon turns it on (free) in the repo settings, folder `/docs`.
 - iOS can drop a service worker after the app sits unused. The home-screen icon still opens. Offline check-off needs the app opened once online so the shell and the job list are stored.
 - If a photo link asks for a Google sign-in, Drive blocked "anyone with the link" on the Job Photos folder. Share that folder as anyone with the link can view. The completion row still has the link.
 - The Deere developer-app keep-alive date in spec section 8 is a calendar item for Jon, not a code change.
 - Verify live Apps Script, the Deere inventory, and phone installs on the deployment using the checklist above.
+
+## v1.5 rollout and checks 29–38
+
+Run `setup` on the existing Apps Script project and deploy a new version at its existing API URL before publishing the frontend. Update the checkout on the sync box. Run a sync and check the Equipment tab for the latest `EngineHours` and `EngineHoursAt`. The box makes read-only GET requests to the sandbox engine-hours endpoint using existing `eq1` access. A machine with a successful empty response has no reading. A failed request leaves its previous reading in place.
+
+- **29–32:** Confirm the Today groups and date/location sort, overdue contrast, empty text, and an offline reload. Sign in as admin and try All workers and an individual worker.
+- **33–36:** Try creating an hours job without a machine or a positive interval. Verify due-soon and due thresholds against a synced machine. Check off the job, confirm the completion’s hours and the new baseline, and edit the latest completion hours as admin. For a machine without a reading, verify the unavailable label and enter hours manually as admin at check-off.
+- **37–38:** Verify the read-only sync locally on the box with existing access, the Workers free plan, and the brand on the Today and hours-job screens.
