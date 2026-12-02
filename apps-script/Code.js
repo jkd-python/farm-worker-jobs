@@ -232,7 +232,8 @@ function login_(body) {
     if (!worker) return { ok: false, error: 'Wrong PIN' };
     var gate = PinLock.check({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
     if (!gate.ok) return { ok: false, error: gate.error };
-    var okPin = Recurrence.isActiveValue(worker.Active) && Pins.verify(pin, worker.PinHash, digestHex_);
+    var checked = Pins.check(pin, worker.PinHash, digestHex_);
+    var okPin = Recurrence.isActiveValue(worker.Active) && checked.ok;
     if (!okPin) {
       var next = PinLock.fail({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
       worker.FailedCount = String(next[workerId].fails);
@@ -242,7 +243,12 @@ function login_(body) {
     }
     worker.FailedCount = '0';
     worker.LockedUntil = '';
-    writeColumns_('Workers', [worker], ['FailedCount', 'LockedUntil']);
+    var wrote = ['FailedCount', 'LockedUntil'];
+    if (checked.upgrade) {
+      worker.PinHash = Pins.hash(pin, randomSalt_(), digestHex_);
+      wrote.push('PinHash');
+    }
+    writeColumns_('Workers', [worker], wrote);
     return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
   });
 }
