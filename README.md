@@ -83,11 +83,11 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
    - Job Photos is a folder next to the spreadsheet (same Drive parent).
    - Running `setup` again does not duplicate the fields.
 
-8. On the Workers tab, add Jon and the crew. The columns are plain text, so a PIN such as `0123` keeps the leading zero. Role is `admin` or `worker` (a foreman who should edit jobs is an admin). Active is `TRUE` or `FALSE`. PINs are 4 to 8 digits and must be unique among Active workers.
+8. On the Workers tab, add Jon and the crew. The columns are plain text, so a PIN keeps any leading zeros. Role is `admin` or `worker` (a foreman who should edit jobs is an admin). Active is `TRUE` or `FALSE`. PINs are exactly 6 digits and must be unique among Active workers. The app rejects any other length.
 
    | WorkerID | Name | PIN | Role | Active |
    | --- | --- | --- | --- | --- |
-   | w_jon | Jon | a real 4–8 digit PIN | admin | TRUE |
+   | w_jon | Jon Dickson | a real 6-digit PIN | admin | TRUE |
 
    Keep at least one active admin. The first admin has to be typed on this tab. After that, an admin can add people in the app.
 
@@ -153,7 +153,7 @@ A weekly job is Monday 00:00 through Sunday, America/Chicago. A monthly job is t
 
 Use two workers, both Active, with different PINs. Give each at least one active job for this week and one for this month (Jobs tab, or the admin screen). Set `NextDueDate` to this week's Monday (`YYYY-MM-DD`) for weekly jobs and to the 1st of this month for monthly jobs. The phone's date and time should be right.
 
-1. **A worker sees only their jobs.** Sign in as worker A. My jobs lists A's weekly jobs under This week and A's monthly jobs under This month, including overdue ones, and does not list B's jobs. Sign out and sign in as B. Only B's jobs show. The server filters by the signed-in PIN. The phone does not get to choose the worker id.
+1. **A worker sees only their jobs.** On the phone, pick worker A’s name, then enter A’s PIN. My jobs lists A’s weekly jobs under This week and A’s monthly jobs under This month, including overdue ones, and does not list B’s jobs. Sign out, tap **Not you?**, pick B, and enter B’s PIN. Only B’s jobs show. The server uses the worker id from that sign-in, not a worker id the phone invents.
 
 2. **A check-off made in airplane mode reaches Completions within a minute of reconnecting.** On the phone, open the Pages app while online so My jobs has loaded. Turn on airplane mode and leave the app open. Open one of the jobs, type a note, attach a photo, and tap **Check off**. You should see "Saved on this phone" and an offline line. Confirm the Sheet has no new Completions row yet. Turn airplane mode off and stay in the app (or bring it back to the front). Within a minute the Completions tab has that row: the job, the worker, the note, a timestamp, and a photo link. If the phone killed the page, open the app again after the signal is back. The queued check-off is still on the phone and sends on open.
 
@@ -167,7 +167,7 @@ Use two workers, both Active, with different PINs. Give each at least one active
 
 7. **Running the sync again does not duplicate rows.** Run `--once` a second time. The Fields row count stays the same and each `DeereFieldId` appears once. The Equipment row count stays the same and each `DeereEquipmentId` appears once.
 
-8. **A hand-typed Notes value survives.** On a Fields row and an Equipment row, type something in `Notes` and in `DisplayName`. Run `--once` again. Those two cells are unchanged. `LastSyncedAt` (a Deere column) does change. Adding another column by hand, to the right of the headers, is also left alone.
+8. **A hand-typed Notes value survives.** On a Fields row and an Equipment row, type something in `Notes` and in `DisplayName`. Run `--once` again. Those two cells are unchanged. `LastSyncedAt` (a Deere column) does change. Adding another column by hand, to the right of the headers, is also left alone. Do the same on a Jobs row, a Workers row, and a Completions row (an extra column, or a formula). Save that record from the app. The extra column and the formula are still there.
 
 9. **Lists are read-only, and job edits show up from the app and from the Sheet.** Sign in as an admin. Open Lists. You can read fields and equipment, and you can tap **Sync from Deere**. There is no text box for those rows. The button only sets Settings `SyncRequested` to `TRUE`. It does not call Deere itself. Within a minute, if the poll cron is running, the box syncs and clears the flag. Edit a job in the app (title, weekly or monthly, field tag, equipment tag, assignee, active). Reload. The Jobs tab shows the edit. Change the title in the Jobs tab. In the app, tap Refresh. The new title shows.
 
@@ -186,6 +186,12 @@ Use two workers, both Active, with different PINs. Give each at least one active
 16. **Manifest colors.** `theme_color` is #0B391D and `background_color` is #FFFFFF. The theme-color meta tag is #0B391D. Android browser chrome uses that green.
 
 17. **Contrast and tap size.** Text pairings meet WCAG AA. `node --test` runs `test/test_brand.js`, which checks the pairs in `docs/styles.css`. Buttons, nav links, job cards, and fields are at least 48 px tall. On the phone, Sign in, Check off, and the nav links are easy to hit with a thumb.
+
+18. **A wrong PIN slows only that worker.** Pick worker A and enter a wrong PIN. The app says to wait about 1 minute. After that, a second wrong PIN waits about 2 minutes, then 4, then 8, then 15 minutes, and it stays at 15. While A is waiting, pick worker B and enter B’s correct PIN. B signs in right away.
+
+19. **A PIN must be 6 digits.** As an admin, add or edit a person and try a PIN that is not exactly 6 digits. The app rejects it. A 6-digit PIN saves.
+
+20. **An admin can reset a PIN and clear a lock.** After worker A is waiting from check 18, sign in as an admin, open that person, and tap **Clear lock**. A can try a PIN again immediately. Set a new 6-digit PIN for A. A signs in with the new PIN, and the old one does not work.
 
 ## Unit tests
 

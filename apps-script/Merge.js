@@ -130,6 +130,41 @@ var Merge = (function () {
     return plan;
   }
 
+  // One setValues per contiguous run of rows in a single column.
+  function columnRanges(entries) {
+    var byColumn = {};
+    (entries || []).forEach(function (entry) {
+      if (!byColumn[entry.column]) byColumn[entry.column] = [];
+      byColumn[entry.column].push(entry);
+    });
+    var ranges = [];
+    Object.keys(byColumn).forEach(function (column) {
+      var cells = byColumn[column].slice().sort(function (a, b) { return a.sheetRow - b.sheetRow; });
+      var start = null;
+      var prev = null;
+      var values = [];
+      cells.forEach(function (cell) {
+        if (start == null) {
+          start = cell.sheetRow;
+          prev = cell.sheetRow;
+          values = [cell.value];
+          return;
+        }
+        if (cell.sheetRow === prev + 1) {
+          values.push(cell.value);
+          prev = cell.sheetRow;
+          return;
+        }
+        ranges.push({ column: column, startRow: start, values: values });
+        start = cell.sheetRow;
+        prev = cell.sheetRow;
+        values = [cell.value];
+      });
+      if (start != null) ranges.push({ column: column, startRow: start, values: values });
+    });
+    return ranges;
+  }
+
   return {
     FIELD_KEY: FIELD_KEY,
     EQUIPMENT_KEY: EQUIPMENT_KEY,
@@ -137,7 +172,8 @@ var Merge = (function () {
     EQUIPMENT_COLUMNS: EQUIPMENT_COLUMNS,
     mergeDeereRows: mergeDeereRows,
     emptyListWouldWipe: emptyListWouldWipe,
-    writePlan: writePlan
+    writePlan: writePlan,
+    columnRanges: columnRanges
   };
 })();
 

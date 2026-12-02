@@ -41,6 +41,26 @@ test('a sync write plan names only Deere columns', () => {
   assert.equal(plan[0].sheetRow, 2);
 });
 
+test('owned-column writes batch contiguous rows and split gaps', () => {
+  const ranges = Merge.columnRanges([
+    { sheetRow: 2, column: 'Name', value: 'A' },
+    { sheetRow: 4, column: 'Name', value: 'C' },
+    { sheetRow: 3, column: 'Name', value: 'B' },
+    { sheetRow: 2, column: 'Archived', value: 'FALSE' }
+  ]);
+  const name = ranges.filter(function (range) { return range.column === 'Name'; });
+  assert.equal(name.length, 1);
+  assert.equal(name[0].startRow, 2);
+  assert.deepEqual(name[0].values, ['A', 'B', 'C']);
+  const archived = ranges.filter(function (range) { return range.column === 'Archived'; });
+  assert.deepEqual(archived[0].values, ['FALSE']);
+  const gapped = Merge.columnRanges([
+    { sheetRow: 2, column: 'Name', value: 'A' },
+    { sheetRow: 5, column: 'Name', value: 'E' }
+  ]);
+  assert.equal(gapped.length, 2);
+});
+
 test('sync columns are the Deere columns only', () => {
   assert.deepEqual(Merge.FIELD_COLUMNS, ['Name', 'Archived', 'LastSyncedAt']);
   assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt']);

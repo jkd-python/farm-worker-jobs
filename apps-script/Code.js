@@ -32,7 +32,9 @@ function doPost(e) {
 
 function handle_(body) {
   var action = String(body.action || '');
+  if (action === 'signInWorkers') return signInWorkers_();
   if (action === 'login') return login_(body);
+  if (action === 'clearLock') return clearLock_(body);
   if (action === 'myJobs') return myJobs_(body);
   if (action === 'complete') return complete_(body);
   if (action === 'listJobs') return listJobs_(body);
@@ -184,47 +186,59 @@ function allJobViews_() {
   }).filter(function (job) { return job.jobId; });
 }
 
-function readPinState_() {
-  var raw = CacheService.getScriptCache().get('PIN_LOCK');
-  if (!raw) return PinLock.fresh();
+function readDelays_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('PIN_DELAYS');
+  if (!raw) return {};
   try {
     return JSON.parse(raw);
   } catch (err) {
-    return PinLock.fresh();
+    return {};
   }
 }
 
-function writePinState_(state) {
-  CacheService.getScriptCache().put('PIN_LOCK', JSON.stringify(state), 900);
+function writeDelays_(state) {
+  PropertiesService.getScriptProperties().setProperty('PIN_DELAYS', JSON.stringify(state || {}));
+}
+
+function signInWorkers_() {
+  var workers = [];
+  readColumns_('Workers', ['WorkerID', 'Name', 'Active']).rows.forEach(function (row) {
+    if (!Recurrence.isActiveValue(row.Active)) return;
+    var workerId = String(row.WorkerID || '');
+    if (!workerId) return;
+    workers.push({ workerId: workerId, name: Recurrence.displayName(row.Name) });
+  });
+  workers.sort(function (a, b) { return a.name.localeCompare(b.name); });
+  return { ok: true, workers: workers };
 }
 
 function login_(body) {
+  var workerId = String(body.workerId || '').trim();
   var pin = pinString_(body.pin);
+  if (!workerId) return { ok: false, error: 'Pick your name' };
   var now = Date.now();
-  var state = readPinState_();
-  var gate = PinLock.check(state, now, pin, '');
+  var delays = readDelays_();
+  var gate = PinLock.check(delays, workerId, now);
   if (!gate.ok) return { ok: false, error: gate.error };
-  var active = [];
-  var owner = null;
-  readSheet_('Workers').rows.forEach(function (row) {
-    if (pinString_(row.PIN) !== pin) return;
-    if (!owner) owner = row;
-    if (Recurrence.isActiveValue(row.Active)) active.push(row);
+  var worker = null;
+  readColumns_('Workers', ['WorkerID', 'Name', 'PIN', 'Role', 'Active']).rows.forEach(function (row) {
+    if (String(row.WorkerID || '') === workerId) worker = row;
   });
-  var workerId = owner ? String(owner.WorkerID) : '';
-  if (workerId) {
-    var owned = PinLock.check(state, now, pin, workerId);
-    if (!owned.ok) return { ok: false, error: owned.error };
-  }
-  if (!/^\d{4,8}$/.test(pin) || active.length !== 1) {
-    writePinState_(PinLock.fail(state, now, pin, workerId));
-    if (active.length > 1) {
-      return { ok: false, error: 'That PIN matches more than one active worker. Fix it on the Workers tab.' };
-    }
+  if (!worker || !Recurrence.isActiveValue(worker.Active) || pinString_(worker.PIN) !== pin) {
+    writeDelays_(PinLock.fail(delays, workerId, now));
     return { ok: false, error: 'Wrong PIN' };
   }
-  writePinState_(PinLock.succeed(state, workerId));
-  return { ok: true, token: signToken_(active[0]), worker: publicWorker_(active[0]) };
+  writeDelays_(PinLock.clear(delays, workerId));
+  return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
+}
+
+function clearLock_(body) {
+  var gate = requireAdmin_(body);
+  if (gate.error) return { ok: false, error: gate.error };
+  var workerId = String(body.workerId || '').trim();
+  if (!findWorker_(workerId)) return { ok: false, error: 'Worker not found' };
+  writeDelays_(PinLock.clear(readDelays_(), workerId));
+  return { ok: true };
 }
 
 function myJobs_(body) {
@@ -271,10 +285,10 @@ function saveJob_(body) {
   var requestedId = String(body.jobId || '').trim();
 
   return withLock_(function () {
-    var data = readSheet_('Jobs');
+    var data = readColumns_('Jobs', HEADERS.Jobs);
     if (!requestedId) {
       var id = 'j_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
-      data.rows.push({
+      var created = {
         JobID: id,
         Title: title,
         Frequency: frequency,
@@ -284,8 +298,8 @@ function saveJob_(body) {
         Active: active,
         NextDueDate: Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
         Notes: notes
-      });
-      writeSheet_('Jobs', stampJobDates_(data.rows));
+      };
+      writeColumns_('Jobs', [created], HEADERS.Jobs);
       return { ok: true, jobId: id };
     }
     var row = null;
@@ -307,7 +321,7 @@ function saveJob_(body) {
       var due = Recurrence.dateCellToDue(row.NextDueDate);
       row.NextDueDate = due || Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date()));
     }
-    writeSheet_('Jobs', stampJobDates_(data.rows));
+    writeColumns_('Jobs', [row], HEADERS.Jobs);
     return { ok: true, jobId: requestedId };
   });
 }
@@ -335,13 +349,13 @@ function saveWorker_(body) {
   var requestedId = String(body.workerId || '').trim();
   var pin = pinString_(body.pin);
   var keepPin = !!(requestedId && !pin);
-  if (!keepPin && !/^\d{4,8}$/.test(pin)) return { ok: false, error: 'PIN must be 4 to 8 digits' };
+  if (!keepPin && !PinLock.validPin(pin)) return { ok: false, error: 'PIN must be 6 digits' };
   var role = String(body.role || '').trim().toLowerCase();
   if (role !== 'admin' && role !== 'worker') return { ok: false, error: 'Role must be admin or worker' };
   var active = activeCell_(body.active);
 
   return withLock_(function () {
-    var rows = readSheet_('Workers').rows;
+    var rows = readColumns_('Workers', HEADERS.Workers).rows;
     for (var i = 0; i < rows.length; i++) {
       var otherId = String(rows[i].WorkerID || '');
       if (keepPin || (requestedId && otherId === requestedId)) continue;
@@ -361,8 +375,8 @@ function saveWorker_(body) {
 
     if (!requestedId) {
       var id = 'w_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
-      rows.push({ WorkerID: id, Name: name, PIN: pin, Role: role, Active: active });
-      writeSheet_('Workers', rows);
+      var created = { WorkerID: id, Name: name, PIN: pin, Role: role, Active: active };
+      writeColumns_('Workers', [created], HEADERS.Workers);
       return { ok: true, workerId: id };
     }
     var row = null;
@@ -374,7 +388,8 @@ function saveWorker_(body) {
     if (!keepPin) row.PIN = pin;
     row.Role = role;
     row.Active = active;
-    writeSheet_('Workers', rows);
+    writeColumns_('Workers', [row], HEADERS.Workers);
+    if (!keepPin) writeDelays_(PinLock.clear(readDelays_(), requestedId));
     return { ok: true, workerId: requestedId };
   });
 }
@@ -385,7 +400,7 @@ function mapField_(row) {
     name: String(row.Name || ''),
     displayName: String(row.DisplayName || ''),
     archived: String(row.Archived || ''),
-    lastSyncedAt: Recurrence.formatChicago(row.LastSyncedAt),
+    lastSyncedAt: Recurrence.formatChicagoDisplay(row.LastSyncedAt),
     notes: String(row.Notes || '')
   };
 }
@@ -398,7 +413,7 @@ function mapEquipment_(row) {
     category: String(row.Category || ''),
     type: String(row.Type || ''),
     archived: String(row.Archived || ''),
-    lastSyncedAt: Recurrence.formatChicago(row.LastSyncedAt),
+    lastSyncedAt: Recurrence.formatChicagoDisplay(row.LastSyncedAt),
     notes: String(row.Notes || ''),
     displayName: String(row.DisplayName || '')
   };
@@ -408,7 +423,7 @@ function syncSnapshot_() {
   var row = readSettings_();
   return {
     syncRequested: syncRequested_(row.SyncRequested),
-    lastDeereSyncAt: Recurrence.formatChicago(row.LastDeereSyncAt),
+    lastDeereSyncAt: Recurrence.formatChicagoDisplay(row.LastDeereSyncAt),
     lastDeereSyncStatus: String(row.LastDeereSyncStatus || ''),
     lastDeereSyncCounts: String(row.LastDeereSyncCounts || '')
   };
@@ -440,7 +455,7 @@ function completions_(body) {
       jobId: String(row.JobID || ''),
       jobTitle: String(job.Title || ''),
       workerName: String(worker.Name || ''),
-      completedAt: Recurrence.formatChicago(row.CompletedAt),
+      completedAt: Recurrence.formatChicagoDisplay(row.CompletedAt),
       note: String(row.Note || ''),
       photoLink: String(row.PhotoLink || '')
     };
@@ -604,16 +619,19 @@ function complete_(body) {
   var completedAt = parseCompletedAt_(body.completedAt);
 
   return withLock_(function () {
-    var existingRows = readSheet_('Completions').rows;
+    var existingRows = readColumns_('Completions', HEADERS.Completions).rows;
     for (var i = 0; i < existingRows.length; i++) {
       if (String(existingRows[i].CompletionID || '') !== completionId) continue;
-      var existingJob = findJob_(jobId);
-      var repeat = Recurrence.applyCompletion(
-        existingJob ? existingJob.Frequency : 'weekly',
-        existingRows[i].CompletedAt,
-        existingJob ? existingJob.NextDueDate : '',
-        true
-      );
+      var verdict = Recurrence.sameWorkerCompletion({
+        workerId: existingRows[i].WorkerID,
+        jobId: existingRows[i].JobID
+      }, worker.WorkerID, jobId);
+      if (!verdict.ok) return { ok: false, error: verdict.error };
+      var owned = findJob_(jobId);
+      if (!owned || String(owned.Assignee || '') !== String(worker.WorkerID)) {
+        return { ok: false, error: 'That job is not assigned to you' };
+      }
+      var repeat = Recurrence.applyCompletion(owned.Frequency, existingRows[i].CompletedAt, owned.NextDueDate, true);
       return {
         ok: true,
         duplicate: true,
@@ -623,7 +641,7 @@ function complete_(body) {
       };
     }
 
-    var data = readSheet_('Jobs');
+    var data = readColumns_('Jobs', HEADERS.Jobs);
     var job = null;
     for (var j = 0; j < data.rows.length; j++) {
       if (String(data.rows[j].JobID || '') === jobId) job = data.rows[j];
@@ -651,17 +669,16 @@ function complete_(body) {
 
     var outcome = Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false);
     var nextDue = outcome.nextDueDate;
-    existingRows.push({
+    writeColumns_('Completions', [{
       CompletionID: completionId,
       JobID: jobId,
       WorkerID: String(worker.WorkerID),
       CompletedAt: Recurrence.formatChicago(completedAt),
       Note: note,
       PhotoLink: photoLink
-    });
-    writeSheet_('Completions', existingRows);
+    }], HEADERS.Completions);
     job.NextDueDate = nextDue;
-    writeSheet_('Jobs', stampJobDates_(data.rows));
+    writeColumns_('Jobs', [job], HEADERS.Jobs);
     return { ok: true, completionId: completionId, photoLink: photoLink, nextDueDate: nextDue };
   });
 }

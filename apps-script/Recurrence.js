@@ -203,15 +203,51 @@ var Recurrence = (function () {
     return { nextDueDate: nextDueAfterCompletion(frequency, completedAt, currentNextDue), changed: true };
   }
 
-  // Switching weekly <-> monthly lands on the new period boundary, moving
-  // forward when the current date is not already that boundary.
+  // Weekly keeps the current due date so a job is never due later, and
+  // switching back does not skip. Monthly uses the 1st on or after that date.
   function dueDateForFrequencyChange(newFrequency, currentNextDue) {
     var freq = normalizeFrequency(newFrequency);
     var due = dateCellToDue(currentNextDue);
     if (!due) return formatYMD(periodStart(freq, new Date()));
-    var start = periodStart(freq, due);
-    if (formatYMD(start) === due) return due;
-    return formatYMD(nextPeriodStart(freq, start));
+    if (freq === 'weekly') return due;
+    var monthStart = periodStart('monthly', due);
+    if (formatYMD(monthStart) === due) return due;
+    return formatYMD(nextPeriodStart('monthly', monthStart));
+  }
+
+  function formatChicagoDisplay(value) {
+    if (value == null || value === '') return '';
+    var date = isDate(value) ? new Date(value.getTime()) : null;
+    if (!date) {
+      var parsed = Date.parse(String(value));
+      if (isNaN(parsed)) return String(value);
+      date = new Date(parsed);
+    }
+    var parts = chicagoParts(date);
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var hour = parts.hour;
+    var suffix = hour >= 12 ? 'PM' : 'AM';
+    var hour12 = hour % 12;
+    if (hour12 === 0) hour12 = 12;
+    return months[parts.month - 1] + ' ' + parts.day + ', ' + hour12 + ':' + pad(parts.minute) + ' ' + suffix;
+  }
+
+  function displayName(name) {
+    var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '';
+    if (parts.length === 1) return parts[0];
+    var last = parts[parts.length - 1].replace(/[^A-Za-z]/g, '');
+    if (!last) return parts[0];
+    return parts[0] + ' ' + last.charAt(0).toUpperCase() + '.';
+  }
+
+  // A repeat is ok only for the same worker and the same job.
+  function sameWorkerCompletion(existing, callerWorkerId, jobId) {
+    if (!existing) return { ok: true, duplicate: false };
+    if (String(existing.workerId) !== String(callerWorkerId) || String(existing.jobId) !== String(jobId)) {
+      return { ok: false, error: 'That check-off belongs to someone else' };
+    }
+    return { ok: true, duplicate: true };
   }
 
   function selectWorkerJobs(jobs, workerId, now) {
@@ -257,6 +293,9 @@ var Recurrence = (function () {
     applyCompletion: applyCompletion,
     dueDateForFrequencyChange: dueDateForFrequencyChange,
     formatChicago: formatChicago,
+    formatChicagoDisplay: formatChicagoDisplay,
+    displayName: displayName,
+    sameWorkerCompletion: sameWorkerCompletion,
     isActiveValue: isActiveValue,
     selectWorkerJobs: selectWorkerJobs
   };

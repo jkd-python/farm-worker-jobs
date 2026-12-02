@@ -74,18 +74,26 @@ function readColumns_(name, columns) {
   return { rows: rows };
 }
 
-// Writes named columns only. Other columns, blank headers, and formulas stay.
+// Writes named columns only, one setValues per contiguous run of rows.
+// Other columns, blank headers, and formulas stay.
 function writeColumns_(name, rows, columns) {
   var sh = sheet_(name);
   var index = headerIndex_(sh);
   var nextRow = Math.max(sh.getLastRow(), 1) + 1;
+  var entries = [];
   (rows || []).forEach(function (row) {
     var sheetRow = row._sheetRow || nextRow++;
     columns.forEach(function (col) {
       if (!index[col]) return;
       if (!Object.prototype.hasOwnProperty.call(row, col)) return;
-      sh.getRange(sheetRow, index[col]).setValue(cellValue_(row[col]));
+      entries.push({ sheetRow: sheetRow, column: col, value: cellValue_(row[col]) });
     });
+  });
+  Merge.columnRanges(entries).forEach(function (range) {
+    var col = index[range.column];
+    if (!col) return;
+    var grid = range.values.map(function (value) { return [value]; });
+    sh.getRange(range.startRow, col, grid.length, 1).setValues(grid);
   });
 }
 

@@ -53,7 +53,7 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
 test('tap targets are at least 48px and the header logo is 72px with clear space', () => {
   assert.match(css, /button\.primary,\s*button\.secondary,\s*nav a,\s*nav button,\s*\.text-button,\s*\.card,\s*\.check,\s*input,\s*select,\s*textarea\s*\{[^}]*min-height:\s*48px/);
   assert.match(css, /\.logo\s*\{[^}]*height:\s*72px/);
-  const header = css.match(/header\s*\{([^}]+)\}/)[1];
+  const header = css.match(/\.header-inner\s*\{([^}]+)\}/)[1];
   const padding = header.match(/padding:\s*(\d+)px/)[1];
   assert.ok(Number(padding) >= 72 * 0.08);
   const logo = css.match(/\.logo\s*\{([^}]+)\}/)[1];
@@ -72,7 +72,9 @@ test('manifest, theme color, and precached icons are the Dickson Farm set', () =
   assert.equal(icons['any 192x192'], 'icons/icon-192.png');
   assert.equal(icons['any 512x512'], 'icons/icon-512.png');
   assert.equal(icons['maskable 512x512'], 'icons/icon-maskable-512.png');
-  assert.match(sw, /farm-jobs-v3/);
+  assert.match(sw, /farm-jobs-v4/);
+  assert.match(css, /\.header-inner\s*\{[^}]*max-width:\s*40rem/);
+  assert.match(css, /label\.tap\s*\{[^}]*color:\s*var\(--ink\)/);
   assert.match(css, /width:\s*100vw/);
   assert.match(css, /img\.preview\[hidden\]\s*\{\s*display:\s*none/);
   assert.match(css, /font-size:\s*1\.0625rem/);

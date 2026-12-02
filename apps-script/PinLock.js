@@ -1,73 +1,64 @@
-// Failed PIN attempts. Five failures lock that PIN and, when the PIN belongs
-// to a worker, that worker id for 15 minutes. A global cap throttles guessing.
+// Per-worker sign-in delay. Wrong PINs wait 1, 2, 4, 8, then 15 minutes.
+// Another worker is a different key. A correct PIN clears the counter.
 
 var PinLock = (function () {
-  var MAX_FAILS = 5;
-  var LOCK_MS = 15 * 60 * 1000;
-  var GLOBAL_MAX = 20;
-  var GLOBAL_WINDOW_MS = 15 * 60 * 1000;
-  var LOCKED = 'Too many tries for that PIN. Try again in 15 minutes.';
-  var THROTTLED = 'Too many sign-in attempts. Try again later.';
+  var CAP_MS = 15 * 60 * 1000;
 
-  function fresh() {
-    return { globalFails: [], workers: {}, pins: {} };
+  function delayMs(fails) {
+    if (fails <= 0) return 0;
+    var minutes = Math.pow(2, fails - 1);
+    if (minutes > 15) minutes = 15;
+    return minutes * 60 * 1000;
   }
 
-  function prune(state, now) {
-    var copy = state || fresh();
-    copy.globalFails = (copy.globalFails || []).filter(function (stamp) {
-      return now - stamp < GLOBAL_WINDOW_MS;
-    });
-    copy.workers = copy.workers || {};
-    copy.pins = copy.pins || {};
-    return copy;
+  function row_(state, workerId) {
+    var current = state || {};
+    return current[workerId] || { fails: 0, lockedUntil: 0 };
   }
 
-  function locked(row, now) {
-    return !!(row && row.lockedUntil > now);
-  }
-
-  function check(state, now, pin, workerId) {
-    var current = prune(state, now);
-    if (current.globalFails.length >= GLOBAL_MAX) return { ok: false, error: THROTTLED };
-    if (pin && locked(current.pins[pin], now)) return { ok: false, error: LOCKED };
-    if (workerId && locked(current.workers[workerId], now)) return { ok: false, error: LOCKED };
-    return { ok: true };
-  }
-
-  function bump(row, now) {
-    var next = { fails: (row && row.fails) || 0, lockedUntil: (row && row.lockedUntil) || 0 };
-    if (next.lockedUntil > now) return next;
-    next.fails += 1;
-    if (next.fails >= MAX_FAILS) {
-      next.lockedUntil = now + LOCK_MS;
-      next.fails = 0;
+  function waitMessage(ms) {
+    var seconds = Math.ceil(ms / 1000);
+    if (seconds >= 60) {
+      var minutes = Math.ceil(seconds / 60);
+      return 'Try again in ' + minutes + ' minute' + (minutes === 1 ? '' : 's') + '.';
     }
-    return next;
+    return 'Try again in ' + seconds + ' second' + (seconds === 1 ? '' : 's') + '.';
   }
 
-  function fail(state, now, pin, workerId) {
-    var current = prune(state, now);
-    current.globalFails.push(now);
-    if (pin) current.pins[pin] = bump(current.pins[pin], now);
-    if (workerId) current.workers[workerId] = bump(current.workers[workerId], now);
+  function check(state, workerId, now) {
+    var row = row_(state, workerId);
+    if (!row.lockedUntil || row.lockedUntil <= now) return { ok: true };
+    return { ok: false, error: waitMessage(row.lockedUntil - now), retryAt: row.lockedUntil };
+  }
+
+  function fail(state, workerId, now) {
+    var current = state || {};
+    var row = row_(current, workerId);
+    if (row.lockedUntil > now) return current;
+    row.fails += 1;
+    row.lockedUntil = now + delayMs(row.fails);
+    current[workerId] = row;
     return current;
   }
 
-  function succeed(state, workerId) {
-    var current = state || fresh();
-    if (workerId && current.workers) delete current.workers[workerId];
+  function clear(state, workerId) {
+    var current = state || {};
+    if (workerId) delete current[workerId];
     return current;
+  }
+
+  function validPin(pin) {
+    return /^\d{6}$/.test(String(pin || ''));
   }
 
   return {
-    fresh: fresh,
+    delayMs: delayMs,
     check: check,
     fail: fail,
-    succeed: succeed,
-    MAX_FAILS: MAX_FAILS,
-    LOCK_MS: LOCK_MS,
-    GLOBAL_MAX: GLOBAL_MAX
+    succeed: clear,
+    clear: clear,
+    validPin: validPin,
+    CAP_MS: CAP_MS
   };
 })();
 

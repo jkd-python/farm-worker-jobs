@@ -139,16 +139,32 @@ test('a retried completion does not advance the due date again', () => {
   assert.equal(again.changed, false);
 });
 
-test('changing frequency recomputes the due date onto the new boundary', () => {
+test('changing frequency does not skip a period and undoing restores the date', () => {
   assert.equal(Recurrence.dueDateForFrequencyChange('monthly', '2026-11-30'), '2026-12-01');
-  assert.equal(Recurrence.dueDateForFrequencyChange('weekly', '2026-12-01'), '2026-12-07');
-  assert.equal(Recurrence.dueDateForFrequencyChange('weekly', '2026-12-07'), '2026-12-07');
+  assert.equal(Recurrence.dueDateForFrequencyChange('weekly', '2026-12-01'), '2026-12-01');
+  assert.equal(Recurrence.dueDateForFrequencyChange('monthly', '2026-12-01'), '2026-12-01');
 });
 
-test('check-off and sync times format in America/Chicago', () => {
-  assert.equal(Recurrence.formatChicago('2026-12-02T00:30:00.000Z'), '2026-12-01T18:30:00-06:00');
-  assert.equal(Recurrence.formatChicago('2026-07-15T17:00:00.000Z'), '2026-07-15T12:00:00-05:00');
-  assert.equal(Recurrence.formatChicago(''), '');
+test('check-off and sync times display in Central', () => {
+  assert.equal(Recurrence.formatChicagoDisplay('2026-12-02T00:37:00.000Z'), 'Dec 1, 6:37 PM');
+  assert.equal(Recurrence.formatChicagoDisplay('2026-07-15T17:00:00.000Z'), 'Jul 15, 12:00 PM');
+  assert.equal(Recurrence.formatChicagoDisplay(''), '');
+});
+
+test('sign-in names are first name plus last initial', () => {
+  assert.equal(Recurrence.displayName('Jon Dickson'), 'Jon D.');
+  assert.equal(Recurrence.displayName('Sam'), 'Sam');
+});
+
+test('a completion id from another worker is refused', () => {
+  assert.deepEqual(
+    Recurrence.sameWorkerCompletion({ workerId: 'w_b', jobId: 'j1' }, 'w_a', 'j1').ok,
+    false
+  );
+  assert.equal(
+    Recurrence.sameWorkerCompletion({ workerId: 'w_a', jobId: 'j1' }, 'w_a', 'j1').duplicate,
+    true
+  );
 });
 
 test('the signed-in worker sees only their own due and overdue jobs', () => {

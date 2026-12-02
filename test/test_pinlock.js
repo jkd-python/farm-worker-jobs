@@ -2,22 +2,30 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const PinLock = require('../apps-script/PinLock.js');
 
-test('five failures lock that worker and that PIN for 15 minutes', () => {
+test('wrong PINs grow the delay to 15 minutes and do not block another worker', () => {
   const start = Date.UTC(2026, 11, 1, 18, 0, 0);
-  let state = PinLock.fresh();
-  for (let i = 0; i < PinLock.MAX_FAILS; i++) state = PinLock.fail(state, start + i, '1357', 'w_sam');
-  const blocked = PinLock.check(state, start + 1000, '1357', 'w_sam');
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.error, /15 minutes/);
-  const later = PinLock.check(state, start + PinLock.LOCK_MS + 2000, '1357', 'w_sam');
-  assert.equal(later.ok, true);
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6].map(function (fails) { return PinLock.delayMs(fails) / 60000; }),
+    [1, 2, 4, 8, 15, 15]
+  );
+  let state = {};
+  let now = start;
+  [1, 2, 4, 8, 15].forEach(function (minutes) {
+    state = PinLock.fail(state, 'w_a', now);
+    assert.equal(state.w_a.lockedUntil - now, minutes * 60000);
+    assert.equal(PinLock.check(state, 'w_b', now).ok, true);
+    const blocked = PinLock.check(state, 'w_a', now + 1000);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error, /Try again in/);
+    now = state.w_a.lockedUntil;
+  });
+  state = PinLock.clear(state, 'w_a');
+  assert.equal(PinLock.check(state, 'w_a', now).ok, true);
 });
 
-test('a global burst throttles even a different PIN', () => {
-  const start = Date.UTC(2026, 11, 1, 18, 0, 0);
-  let state = PinLock.fresh();
-  for (let i = 0; i < PinLock.GLOBAL_MAX; i++) state = PinLock.fail(state, start + i, '000' + i, '');
-  const blocked = PinLock.check(state, start + 1000, '2468', 'w_jon');
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.error, /Too many sign-in attempts/);
+test('a PIN that is not 6 digits is rejected', () => {
+  assert.equal(PinLock.validPin('123456'), true);
+  assert.equal(PinLock.validPin('1234'), false);
+  assert.equal(PinLock.validPin('1234567'), false);
+  assert.equal(PinLock.validPin('12a456'), false);
 });

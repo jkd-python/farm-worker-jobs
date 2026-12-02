@@ -15,7 +15,11 @@
     admin: null,
     adminLoading: false,
     adminFailed: false,
-    previewUrl: ''
+    previewUrl: '',
+    picked: null,
+    roster: null,
+    rosterLoading: false,
+    rosterFailed: false
   };
 
   function apiUrl() {
@@ -220,9 +224,11 @@
       nav.push(el('button', { class: 'text-button', type: 'button', text: 'Sign out', onClick: signOut }));
     }
     return el('header', {}, [
-      el('img', { class: 'logo', src: 'logo.png', alt: 'Dickson Farm, Hunter, ND', width: '82', height: '72' }),
-      state.worker ? el('p', { text: state.worker.name + (isAdmin() ? ' · admin' : '') }) : null,
-      nav.length ? el('nav', {}, nav) : null
+      el('div', { class: 'header-inner' }, [
+        el('img', { class: 'logo', src: 'logo.png', alt: 'Dickson Farm, Hunter, ND', width: '82', height: '72' }),
+        state.worker ? el('p', { text: state.worker.name + (isAdmin() ? ' · admin' : '') }) : null,
+        nav.length ? el('nav', {}, nav) : null
+      ])
     ]);
   }
 
@@ -245,25 +251,98 @@
     ]);
   }
 
-  function loginScreen() {
+  function loadPicked() {
+    try {
+      var raw = localStorage.getItem('farm-jobs-worker');
+      return raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function rememberWorker(worker) {
+    state.picked = { workerId: worker.workerId, name: worker.name };
+    try { localStorage.setItem('farm-jobs-worker', JSON.stringify(state.picked)); } catch (err) {}
+    render(true);
+  }
+
+  function forgetWorker() {
+    state.picked = null;
+    state.roster = null;
+    state.rosterFailed = false;
+    try { localStorage.removeItem('farm-jobs-worker'); } catch (err) {}
+    render(true);
+  }
+
+  function loadRoster() {
+    if (state.rosterLoading) return;
+    state.rosterLoading = true;
+    api({ action: 'signInWorkers' }).then(function (result) {
+      state.rosterLoading = false;
+      if (!result.ok) {
+        state.rosterFailed = true;
+        state.error = result.error || 'Could not load names';
+        render();
+        return;
+      }
+      state.roster = result.workers || [];
+      render();
+    }).catch(function (err) {
+      state.rosterLoading = false;
+      state.rosterFailed = true;
+      state.error = err.message || 'Could not load names';
+      render();
+    });
+  }
+
+  function rosterScreen() {
+    if (state.rosterFailed) {
+      return el('section', {}, [
+        el('h2', { text: 'Who are you?' }),
+        el('p', { text: 'Could not load names.' }),
+        el('button', { class: 'secondary', type: 'button', text: 'Try again', onClick: function () {
+          state.rosterFailed = false;
+          state.error = '';
+          render(true);
+        } })
+      ]);
+    }
+    if (!state.roster && !state.rosterLoading) loadRoster();
+    var buttons = (state.roster || []).map(function (worker) {
+      return el('button', {
+        class: 'secondary',
+        type: 'button',
+        text: worker.name,
+        onClick: function () { rememberWorker(worker); }
+      });
+    });
     return el('section', {}, [
-      el('h2', { text: 'Sign in' }),
+      el('h2', { text: 'Who are you?' }),
+      state.rosterLoading && !state.roster ? el('p', { text: 'Loading…' }) : null
+    ].concat(buttons.length ? buttons : []));
+  }
+
+  function loginScreen() {
+    if (!state.picked) return rosterScreen();
+    return el('section', {}, [
+      el('h2', { text: state.picked.name }),
       el('form', { onSubmit: onPin }, [
         el('label', { htmlFor: 'pin', text: 'PIN' }),
-        el('input', { id: 'pin', name: 'pin', inputmode: 'numeric', autocomplete: 'off', maxlength: '8', required: 'required' }),
+        el('input', { id: 'pin', name: 'pin', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', required: 'required' }),
         el('button', { class: 'primary', type: 'submit', text: state.busy ? 'Checking…' : 'Sign in', disabled: state.busy })
-      ])
+      ]),
+      el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: forgetWorker })
     ]);
   }
 
   function onPin(event) {
     event.preventDefault();
-    if (state.busy) return;
+    if (state.busy || !state.picked) return;
     var pin = String(event.target.pin.value || '').replace(/\s+/g, '');
     state.busy = true;
     state.error = '';
     render(true);
-    api({ action: 'login', pin: pin }).then(function (result) {
+    api({ action: 'login', workerId: state.picked.workerId, pin: pin }).then(function (result) {
       state.busy = false;
       if (!result.ok) {
         state.error = result.error || 'Wrong PIN';
@@ -800,9 +879,9 @@
           id: 'personPin',
           name: 'pin',
           inputmode: 'numeric',
-          maxlength: '8',
+          maxlength: '6',
           value: '',
-          placeholder: id ? 'New PIN, or leave blank' : '',
+          placeholder: id ? 'New 6-digit PIN, or leave blank' : '6 digits',
           required: id ? null : 'required'
         }),
         el('label', { htmlFor: 'role', text: 'Role' }),
@@ -814,14 +893,36 @@
           el('input', { id: 'personActive', name: 'active', type: 'checkbox', checked: !!worker.active }),
           'Active'
         ]),
-        el('button', { class: 'primary', type: 'submit', text: 'Save person' })
+        el('button', { class: 'primary', type: 'submit', text: 'Save person' }),
+        id ? el('button', { class: 'secondary', type: 'button', text: 'Clear lock', onClick: function () { clearLock(id); } }) : null
       ])
     ]);
+  }
+
+  function clearLock(id) {
+    api({ action: 'clearLock', token: state.token, workerId: id }).then(function (result) {
+      if (!result.ok) {
+        state.error = result.error || 'Could not clear the lock';
+        render(true);
+        return;
+      }
+      state.notice = 'Lock cleared.';
+      render(true);
+    }).catch(function (err) {
+      state.error = err.message || 'Could not clear the lock';
+      render(true);
+    });
   }
 
   function savePerson(event, id) {
     event.preventDefault();
     var form = event.target;
+    var pin = String(form.pin.value || '').replace(/\s+/g, '');
+    if (!(id && !pin) && !/^\d{6}$/.test(pin)) {
+      state.error = 'PIN must be 6 digits';
+      render(true);
+      return;
+    }
     api({
       action: 'saveWorker',
       token: state.token,
@@ -902,6 +1003,7 @@
   }
 
   function boot() {
+    state.picked = loadPicked();
     registerSw();
     window.addEventListener('hashchange', function () {
       if (!state.keepNotice) state.notice = '';
