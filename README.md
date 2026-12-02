@@ -91,6 +91,14 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
    Keep at least one active admin. The first admin has to be typed on this tab. After that, an admin can add people in the app.
 
+   After this build is deployed, hash the plain PINs once from the box. It is safe to run twice. The action is `migratePins`. It writes `salt:sha256` into `PinHash`, copies any saved delay into `FailedCount` and `LockedUntil`, then deletes the `PIN` column.
+
+   ```bash
+   FARM_JOBS_API_URL='https://script.google.com/macros/s/DEPLOYMENT_ID/exec' \
+   FARM_JOBS_SYNC_SECRET='the same value as SYNC_SECRET' \
+   python3 sync/deere_sync.py --migrate-pins
+   ```
+
 9. Put the `/exec` URL in `docs/config.js`:
 
    ```js

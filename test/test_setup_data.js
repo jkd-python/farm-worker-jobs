@@ -23,7 +23,7 @@ test('setup seeds the 31 Ops Center names and no others', () => {
 });
 
 test('tab headers match spec section 4 and hand-added columns sit outside the sync set', () => {
-  assert.deepEqual(Setup.HEADERS.Workers, ['WorkerID', 'Name', 'PIN', 'Role', 'Active']);
+  assert.deepEqual(Setup.HEADERS.Workers, ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil']);
   assert.deepEqual(Setup.HEADERS.Fields, ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName']);
   assert.deepEqual(Setup.HEADERS.Equipment, ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName']);
   assert.deepEqual(Setup.HEADERS.Jobs, ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes']);

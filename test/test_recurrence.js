@@ -151,9 +151,26 @@ test('check-off and sync times display in Central', () => {
   assert.equal(Recurrence.formatChicagoDisplay(''), '');
 });
 
-test('sign-in names are first name plus last initial', () => {
+test('sign-in names keep a last initial and disambiguate collisions', () => {
   assert.equal(Recurrence.displayName('Jon Dickson'), 'Jon D.');
   assert.equal(Recurrence.displayName('Sam'), 'Sam');
+  assert.equal(Recurrence.displayName('Test Worker 1'), 'Test W.');
+  const mixed = Recurrence.pickerLabels([
+    { workerId: 'w2', name: 'Test Worker' },
+    { workerId: 'w1', name: 'Test Wilson' }
+  ]);
+  const mixedById = {};
+  mixed.forEach(function (item) { mixedById[item.workerId] = item.name; });
+  assert.equal(mixedById.w1, 'Test Wi.');
+  assert.equal(mixedById.w2, 'Test Wo.');
+  const same = Recurrence.pickerLabels([
+    { workerId: 'b', name: 'Test Worker' },
+    { workerId: 'a', name: 'Test Worker' }
+  ]);
+  const sameById = {};
+  same.forEach(function (item) { sameById[item.workerId] = item.name; });
+  assert.equal(sameById.a, 'Test W.');
+  assert.equal(sameById.b, 'Test W. (2)');
 });
 
 test('a completion id from another worker is refused', () => {

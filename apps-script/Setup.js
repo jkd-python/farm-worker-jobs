@@ -36,7 +36,7 @@ var FIELD_NAMES = [
 ];
 
 var HEADERS = {
-  Workers: ['WorkerID', 'Name', 'PIN', 'Role', 'Active'],
+  Workers: ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil'],
   Fields: ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
   Equipment: ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
   Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes'],

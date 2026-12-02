@@ -232,13 +232,70 @@ var Recurrence = (function () {
     return months[parts.month - 1] + ' ' + parts.day + ', ' + hour12 + ':' + pad(parts.minute) + ' ' + suffix;
   }
 
-  function displayName(name) {
+  function nameParts(name) {
     var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-    if (!parts.length) return '';
-    if (parts.length === 1) return parts[0];
-    var last = parts[parts.length - 1].replace(/[^A-Za-z]/g, '');
-    if (!last) return parts[0];
-    return parts[0] + ' ' + last.charAt(0).toUpperCase() + '.';
+    var first = parts.length ? parts[0] : '';
+    var last = '';
+    for (var i = parts.length - 1; i >= 1; i--) {
+      var letters = parts[i].replace(/[^A-Za-z]/g, '');
+      if (letters) {
+        last = letters;
+        break;
+      }
+    }
+    return { first: first, last: last };
+  }
+
+  function labelAt(first, last, length) {
+    if (!last) return first;
+    var n = Math.min(Math.max(length, 1), last.length);
+    var shown = last.slice(0, n);
+    if (n < last.length) return first + ' ' + shown + '.';
+    return first + ' ' + shown;
+  }
+
+  function pickerLabels(workers) {
+    var items = (workers || []).map(function (worker) {
+      var parts = nameParts(worker.name);
+      return { workerId: String(worker.workerId || ''), first: parts.first, last: parts.last, label: '' };
+    });
+    var length = 1;
+    var guard = 0;
+    while (guard < 40) {
+      items.forEach(function (item) { item.label = labelAt(item.first, item.last, length); });
+      var groups = {};
+      items.forEach(function (item) {
+        if (!groups[item.label]) groups[item.label] = [];
+        groups[item.label].push(item);
+      });
+      var canGrow = false;
+      Object.keys(groups).forEach(function (label) {
+        var group = groups[label];
+        if (group.length < 2) return;
+        var next = {};
+        group.forEach(function (item) {
+          var ch = item.last.length > length ? item.last.charAt(length) : '';
+          next[ch] = true;
+        });
+        if (Object.keys(next).length > 1) canGrow = true;
+      });
+      if (!canGrow) {
+        Object.keys(groups).forEach(function (label) {
+          var group = groups[label];
+          if (group.length < 2) return;
+          group.sort(function (a, b) {
+            if (a.workerId < b.workerId) return -1;
+            if (a.workerId > b.workerId) return 1;
+            return 0;
+          });
+          for (var i = 1; i < group.length; i++) group[i].label = label + ' (' + (i + 1) + ')';
+        });
+        break;
+      }
+      length += 1;
+      guard += 1;
+    }
+    return items.map(function (item) { return { workerId: item.workerId, name: item.label }; });
   }
 
   // A repeat is ok only for the same worker and the same job.
@@ -294,7 +351,11 @@ var Recurrence = (function () {
     dueDateForFrequencyChange: dueDateForFrequencyChange,
     formatChicago: formatChicago,
     formatChicagoDisplay: formatChicagoDisplay,
-    displayName: displayName,
+    displayName: function (name) {
+      var parts = nameParts(name);
+      return labelAt(parts.first, parts.last, 1);
+    },
+    pickerLabels: pickerLabels,
     sameWorkerCompletion: sameWorkerCompletion,
     isActiveValue: isActiveValue,
     selectWorkerJobs: selectWorkerJobs

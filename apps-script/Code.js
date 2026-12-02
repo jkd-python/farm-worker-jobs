@@ -47,6 +47,7 @@ function handle_(body) {
   if (action === 'syncStatus') return syncStatus_(body);
   if (action === 'syncUpsert') return syncUpsert_(body);
   if (action === 'syncReport') return syncReport_(body);
+  if (action === 'migratePins') return migratePins_(body);
   return { ok: false, error: 'Unknown action' };
 }
 
@@ -186,59 +187,81 @@ function allJobViews_() {
   }).filter(function (job) { return job.jobId; });
 }
 
-function readDelays_() {
-  var raw = PropertiesService.getScriptProperties().getProperty('PIN_DELAYS');
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch (err) {
-    return {};
+function digestHex_(text) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  var out = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var n = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    var hex = n.toString(16);
+    out += hex.length < 2 ? '0' + hex : hex;
   }
+  return out;
 }
 
-function writeDelays_(state) {
-  PropertiesService.getScriptProperties().setProperty('PIN_DELAYS', JSON.stringify(state || {}));
+function randomSalt_() {
+  return digestHex_(Utilities.getUuid() + ':' + Date.now()).slice(0, 16);
+}
+
+function workerAuthCols_() {
+  return ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil'];
 }
 
 function signInWorkers_() {
-  var workers = [];
+  var rows = [];
   readColumns_('Workers', ['WorkerID', 'Name', 'Active']).rows.forEach(function (row) {
     if (!Recurrence.isActiveValue(row.Active)) return;
     var workerId = String(row.WorkerID || '');
     if (!workerId) return;
-    workers.push({ workerId: workerId, name: Recurrence.displayName(row.Name) });
+    rows.push({ workerId: workerId, name: String(row.Name || '') });
   });
-  workers.sort(function (a, b) { return a.name.localeCompare(b.name); });
-  return { ok: true, workers: workers };
+  var labeled = Recurrence.pickerLabels(rows);
+  labeled.sort(function (a, b) { return a.name.localeCompare(b.name); });
+  return { ok: true, workers: labeled };
 }
 
 function login_(body) {
   var workerId = String(body.workerId || '').trim();
   var pin = pinString_(body.pin);
   if (!workerId) return { ok: false, error: 'Pick your name' };
-  var now = Date.now();
-  var delays = readDelays_();
-  var gate = PinLock.check(delays, workerId, now);
-  if (!gate.ok) return { ok: false, error: gate.error };
-  var worker = null;
-  readColumns_('Workers', ['WorkerID', 'Name', 'PIN', 'Role', 'Active']).rows.forEach(function (row) {
-    if (String(row.WorkerID || '') === workerId) worker = row;
+  return withLock_(function () {
+    var now = Date.now();
+    var worker = null;
+    readColumns_('Workers', workerAuthCols_()).rows.forEach(function (row) {
+      if (String(row.WorkerID || '') === workerId) worker = row;
+    });
+    if (!worker) return { ok: false, error: 'Wrong PIN' };
+    var gate = PinLock.check({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
+    if (!gate.ok) return { ok: false, error: gate.error };
+    var okPin = Recurrence.isActiveValue(worker.Active) && Pins.verify(pin, worker.PinHash, digestHex_);
+    if (!okPin) {
+      var next = PinLock.fail({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
+      worker.FailedCount = String(next[workerId].fails);
+      worker.LockedUntil = String(next[workerId].lockedUntil);
+      writeColumns_('Workers', [worker], ['FailedCount', 'LockedUntil']);
+      return { ok: false, error: 'Wrong PIN' };
+    }
+    worker.FailedCount = '0';
+    worker.LockedUntil = '';
+    writeColumns_('Workers', [worker], ['FailedCount', 'LockedUntil']);
+    return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
   });
-  if (!worker || !Recurrence.isActiveValue(worker.Active) || pinString_(worker.PIN) !== pin) {
-    writeDelays_(PinLock.fail(delays, workerId, now));
-    return { ok: false, error: 'Wrong PIN' };
-  }
-  writeDelays_(PinLock.clear(delays, workerId));
-  return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
 }
 
 function clearLock_(body) {
   var gate = requireAdmin_(body);
   if (gate.error) return { ok: false, error: gate.error };
   var workerId = String(body.workerId || '').trim();
-  if (!findWorker_(workerId)) return { ok: false, error: 'Worker not found' };
-  writeDelays_(PinLock.clear(readDelays_(), workerId));
-  return { ok: true };
+  return withLock_(function () {
+    var row = null;
+    readColumns_('Workers', ['WorkerID', 'FailedCount', 'LockedUntil']).rows.forEach(function (item) {
+      if (String(item.WorkerID || '') === workerId) row = item;
+    });
+    if (!row) return { ok: false, error: 'Worker not found' };
+    row.FailedCount = '0';
+    row.LockedUntil = '';
+    writeColumns_('Workers', [row], ['FailedCount', 'LockedUntil']);
+    return { ok: true };
+  });
 }
 
 function myJobs_(body) {
@@ -359,7 +382,7 @@ function saveWorker_(body) {
     for (var i = 0; i < rows.length; i++) {
       var otherId = String(rows[i].WorkerID || '');
       if (keepPin || (requestedId && otherId === requestedId)) continue;
-      if (active === 'TRUE' && Recurrence.isActiveValue(rows[i].Active) && pinString_(rows[i].PIN) === pin) {
+      if (active === 'TRUE' && Recurrence.isActiveValue(rows[i].Active) && Pins.verify(pin, rows[i].PinHash, digestHex_)) {
         return { ok: false, error: 'That PIN is already used by an active worker' };
       }
     }
@@ -375,7 +398,15 @@ function saveWorker_(body) {
 
     if (!requestedId) {
       var id = 'w_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
-      var created = { WorkerID: id, Name: name, PIN: pin, Role: role, Active: active };
+      var created = {
+        WorkerID: id,
+        Name: name,
+        PinHash: Pins.hash(pin, randomSalt_(), digestHex_),
+        Role: role,
+        Active: active,
+        FailedCount: '0',
+        LockedUntil: ''
+      };
       writeColumns_('Workers', [created], HEADERS.Workers);
       return { ok: true, workerId: id };
     }
@@ -385,11 +416,14 @@ function saveWorker_(body) {
     }
     if (!row) return { ok: false, error: 'Worker not found' };
     row.Name = name;
-    if (!keepPin) row.PIN = pin;
+    if (!keepPin) {
+      row.PinHash = Pins.hash(pin, randomSalt_(), digestHex_);
+      row.FailedCount = '0';
+      row.LockedUntil = '';
+    }
     row.Role = role;
     row.Active = active;
     writeColumns_('Workers', [row], HEADERS.Workers);
-    if (!keepPin) writeDelays_(PinLock.clear(readDelays_(), requestedId));
     return { ok: true, workerId: requestedId };
   });
 }
@@ -554,6 +588,90 @@ function syncUpsert_(body) {
       LastDeereSyncCounts: counts
     });
     return { ok: true, counts: counts };
+  });
+}
+
+function sheetHeaders_(sh) {
+  var width = Math.max(sh.getLastColumn(), 1);
+  return sh.getRange(1, 1, 1, width).getValues()[0].map(function (cell) {
+    return String(cell || '').trim();
+  });
+}
+
+function ensureWorkerColumn_(sh, name, afterName) {
+  var headers = sheetHeaders_(sh);
+  if (headers.indexOf(name) !== -1) return headers;
+  var after = headers.indexOf(afterName);
+  if (after === -1) {
+    sh.getRange(1, headers.length + 1).setValue(name);
+  } else {
+    sh.insertColumnAfter(after + 1);
+    sh.getRange(1, after + 2).setValue(name);
+  }
+  headers = sheetHeaders_(sh);
+  var col = headers.indexOf(name) + 1;
+  if (col > 0) sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat('@');
+  return sheetHeaders_(sh);
+}
+
+function migratePins_(body) {
+  if (!secretOk_(body.secret)) return { ok: false, error: 'bad secret' };
+  return withLock_(function () {
+    var sh = sheet_('Workers');
+    ensureWorkerColumn_(sh, 'PinHash', 'Name');
+    ensureWorkerColumn_(sh, 'FailedCount', 'Active');
+    ensureWorkerColumn_(sh, 'LockedUntil', 'FailedCount');
+    var headers = sheetHeaders_(sh);
+    var index = {};
+    headers.forEach(function (name, i) { if (name) index[name] = i + 1; });
+    var lastRow = sh.getLastRow();
+    var hashed = 0;
+    var already = 0;
+    var delays = {};
+    var rawDelays = PropertiesService.getScriptProperties().getProperty('PIN_DELAYS');
+    if (rawDelays) {
+      try { delays = JSON.parse(rawDelays) || {}; } catch (err) { delays = {}; }
+    }
+    if (lastRow > 1) {
+      var n = lastRow - 1;
+      function col(name) {
+        return sh.getRange(2, index[name], n, 1).getValues();
+      }
+      var ids = col('WorkerID');
+      var hashes = col('PinHash');
+      var counts = col('FailedCount');
+      var untils = col('LockedUntil');
+      var pinCol = headers.indexOf('PIN');
+      var pins = pinCol === -1 ? null : sh.getRange(2, pinCol + 1, n, 1).getValues();
+      var nextHash = [];
+      var nextCount = [];
+      var nextUntil = [];
+      for (var r = 0; r < n; r++) {
+        var plan = Pins.migrateRow({
+          PIN: pins ? pins[r][0] : '',
+          PinHash: hashes[r][0]
+        }, randomSalt_, digestHex_);
+        if (plan.hashed) hashed += 1;
+        else if (plan.pinHash) already += 1;
+        nextHash.push([plan.pinHash]);
+        var id = String(ids[r][0] || '');
+        var count = counts[r][0];
+        var until = untils[r][0];
+        var saved = delays[id];
+        if ((count === '' || count == null) && saved) count = saved.fails || 0;
+        if ((until === '' || until == null) && saved) until = saved.lockedUntil || '';
+        nextCount.push([count === '' || count == null ? '' : String(count)]);
+        nextUntil.push([until === '' || until == null ? '' : String(until)]);
+      }
+      sh.getRange(2, index.PinHash, n, 1).setValues(nextHash);
+      sh.getRange(2, index.FailedCount, n, 1).setValues(nextCount);
+      sh.getRange(2, index.LockedUntil, n, 1).setValues(nextUntil);
+    }
+    headers = sheetHeaders_(sh);
+    var pinAt = headers.indexOf('PIN');
+    if (pinAt !== -1) sh.deleteColumn(pinAt + 1);
+    PropertiesService.getScriptProperties().deleteProperty('PIN_DELAYS');
+    return { ok: true, hashed: hashed, already: already, pinColumnRemoved: pinAt !== -1 };
   });
 }
 

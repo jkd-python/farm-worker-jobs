@@ -83,6 +83,7 @@ def parse_args(argv):
     mode.add_argument('--once', action='store_true', help='Sync now, whether or not SyncRequested is set.')
     mode.add_argument('--poll-once', action='store_true', help='Sync only if Settings!SyncRequested is set.')
     mode.add_argument('--poll', action='store_true', help='Keep checking SyncRequested until stopped.')
+    parser.add_argument('--migrate-pins', action='store_true', help='Hash plain Worker PINs once, then remove the PIN column.')
     parser.add_argument('--interval', type=int, default=60, help='Seconds between poll checks (minimum 30).')
     parser.add_argument('--tokens', default=os.environ.get('DEERE_TOKEN_PATH', '/home/box/.config/deere-mcp/tokens.json'))
     parser.add_argument('--config', default=os.environ.get('DEERE_CONFIG_PATH', '/home/box/.config/deere-mcp/config.toml'))
@@ -161,7 +162,18 @@ def main(argv=None):
         lock.release()
 
 
+def migrate_pins(args):
+    result = post_apps_script(args.api_url, {'action': 'migratePins', 'secret': args.secret})
+    if not result.get('ok'):
+        raise SyncError(result.get('error') or 'migratePins failed')
+    log('migratePins hashed=%s already=%s pinColumnRemoved=%s' % (
+        result.get('hashed'), result.get('already'), result.get('pinColumnRemoved')))
+
+
 def run_main(args):
+    if args.migrate_pins:
+        migrate_pins(args)
+        return 0
     if args.poll:
         interval = max(int(args.interval or 60), 30)
         while True:
