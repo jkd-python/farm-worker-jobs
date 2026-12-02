@@ -187,12 +187,12 @@ test('a completion id from another worker is refused', () => {
 test('the signed-in worker sees only their own due and overdue jobs', () => {
   const now = Recurrence.atChicago(2026, 12, 2, 12, 0, 0);
   const jobs = [
-    { jobId: '1', title: 'Grease planter', frequency: 'weekly', assignee: 'w1', active: true, nextDueDate: '2026-11-30' },
-    { jobId: '2', title: 'Other worker', frequency: 'weekly', assignee: 'w2', active: true, nextDueDate: '2026-11-30' },
-    { jobId: '3', title: 'Shop monthly', frequency: 'monthly', assignee: 'w1', active: true, nextDueDate: '2026-12-01' },
-    { jobId: '4', title: 'Already done', frequency: 'weekly', assignee: 'w1', active: true, nextDueDate: '2026-12-07' },
-    { jobId: '5', title: 'Old weekly', frequency: 'weekly', assignee: 'w1', active: 'TRUE', nextDueDate: '2026-11-23' },
-    { jobId: '6', title: 'Paused', frequency: 'Weekly', assignee: 'w1', active: false, nextDueDate: '2026-11-30' }
+    { jobId: '1', title: 'Grease planter', frequency: 'weekly', assignees: 'w1', active: true, nextDueDate: '2026-11-30' },
+    { jobId: '2', title: 'Other worker', frequency: 'weekly', assignees: 'w2', active: true, nextDueDate: '2026-11-30' },
+    { jobId: '3', title: 'Shop monthly', frequency: 'monthly', assignees: 'w1', active: true, nextDueDate: '2026-12-01' },
+    { jobId: '4', title: 'Already done', frequency: 'weekly', assignees: 'w1', active: true, nextDueDate: '2026-12-07' },
+    { jobId: '5', title: 'Old weekly', frequency: 'weekly', assignees: 'w1', active: 'TRUE', nextDueDate: '2026-11-23' },
+    { jobId: '6', title: 'Paused', frequency: 'Weekly', assignees: 'w1', active: false, nextDueDate: '2026-11-30' }
   ];
   const view = Recurrence.selectWorkerJobs(jobs, 'w1', now);
   assert.deepEqual(view.week.map(function (job) { return job.jobId; }), ['5', '1']);
@@ -206,11 +206,20 @@ test('the signed-in worker sees only their own due and overdue jobs', () => {
 test('one-time dates are real calendar dates and stay due through Chicago midnight', () => {
   assert.equal(Recurrence.validDueDate('2026-02-29'), '');
   assert.equal(Recurrence.validDueDate('2028-02-29'), '2028-02-29');
-  const job = { assignee: 'w1', active: true, frequency: 'one-time', dueDate: '2026-12-01' };
+  const job = { assignees: 'w1', active: true, frequency: 'one-time', dueDate: '2026-12-01' };
   const due = new Date('2026-12-02T05:59:59Z');
   const overdue = new Date('2026-12-02T06:00:00Z');
   assert.equal(Recurrence.selectWorkerJobs([job], 'w1', due).oneTime[0].status, 'due');
   assert.equal(Recurrence.selectWorkerJobs([job], 'w1', overdue).oneTime[0].status, 'overdue');
   assert.equal(Recurrence.selectWorkerJobs([job], 'w2', overdue).oneTime.length, 0);
   assert.equal(Recurrence.selectWorkerJobs([{ ...job, completed: true }], 'w1', overdue).oneTime.length, 0);
+});
+
+test('shared assignments match exact trimmed worker ids', () => {
+  const job = { assignees: 'w1, w10, w1', active: true, frequency: 'weekly', nextDueDate: '2026-11-30' };
+  const now = new Date('2026-12-01T12:00:00Z');
+  assert.deepEqual(Recurrence.assigneeIds(job.assignees), ['w1', 'w10']);
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w1', now).week.length, 1);
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w10', now).week.length, 1);
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w', now).week.length, 0);
 });

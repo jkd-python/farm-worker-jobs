@@ -494,6 +494,7 @@
       id: newId('c_'),
       workerId: state.worker.id,
       jobId: job.jobId,
+      scheduleKey: job.frequency + ':' + (job.nextDueDate || ''),
       note: String(event.target.note.value || '').slice(0, 2000),
       completedAt: new Date().toISOString(),
       photoBase64: '',
@@ -633,7 +634,7 @@
         return;
       }
       state.worker = result.worker || state.worker;
-      state.jobs = { version: 13, workerId: state.worker.id, week: result.week || [], month: result.month || [], oneTime: result.oneTime || [] };
+      state.jobs = { version: 14, workerId: state.worker.id, week: result.week || [], month: result.month || [], oneTime: result.oneTime || [] };
       return idbSet('jobs', state.jobs);
     }).then(function () { render(); }).catch(function () { updateBanner(); });
   }
@@ -667,6 +668,7 @@
       token: token,
       completionId: item.id,
       jobId: item.jobId,
+      scheduleKey: item.scheduleKey,
       note: item.note,
       completedAt: item.completedAt,
       photoBase64: item.photoBase64 || ''
@@ -761,15 +763,16 @@
   function adminJobsScreen() {
     var hold = needAdmin();
     if (hold) return el('section', {}, [hold]);
-    var workers = {};
+    var workers = Object.create(null);
     state.admin.workers.forEach(function (worker) { workers[worker.workerId] = worker.name; });
     return el('section', {}, [
       el('h2', { text: 'Jobs' }),
       el('a', { class: 'tap', href: '#/admin/job/new', text: 'Add a job' }),
       el('div', {}, state.admin.jobs.map(function (job) {
+        var names = assignedIds(job).map(function (id) { return workers[id]; }).filter(Boolean);
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
-          el('div', { class: 'meta', text: job.frequency + ' · ' + (workers[job.assignee] || 'unassigned') + (job.active ? '' : ' · inactive') }),
+          el('div', { class: 'meta', text: job.frequency + ' · ' + (names.join(', ') || 'Unassigned') + (job.active ? '' : ' · inactive') }),
           el('div', { class: 'meta', text: (job.frequency === 'one-time' ? 'Due ' : 'Next due ') + (job.dueDate || job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
         ]);
       })),
@@ -796,7 +799,7 @@
       state.admin.jobs.forEach(function (item) { if (item.jobId === id) job = item; });
       if (!job) return el('section', {}, [el('p', { text: 'That job was not found.' })]);
     }
-    job = job || { title: '', frequency: 'weekly', fieldTag: '', equipmentTag: '', assignee: '', active: true, notes: '' };
+    job = job || { title: '', frequency: 'weekly', fieldTag: '', equipmentTag: '', assignees: '', active: true, notes: '' };
     return el('section', {}, [
       el('h2', { text: id ? 'Edit job' : 'Add a job' }),
       el('form', { onSubmit: function (event) { saveJob(event, id); } }, [
@@ -816,8 +819,7 @@
         tagSelect('fieldTag', state.admin.fields, job.fieldTag),
         el('label', { htmlFor: 'equipmentTag', text: 'Equipment' }),
         tagSelect('equipmentTag', state.admin.equipment, job.equipmentTag),
-        el('label', { htmlFor: 'assignee', text: 'Assignee' }),
-        el('select', { id: 'assignee', name: 'assignee' }, assigneeOptions(job.assignee)),
+        assigneePicker(job),
         el('label', { class: 'check', htmlFor: 'active' }, [
           el('input', { id: 'active', name: 'active', type: 'checkbox', checked: !!job.active }),
           'Active'
@@ -825,7 +827,8 @@
         el('label', { htmlFor: 'notes', text: 'Notes' }),
         el('textarea', { id: 'notes', name: 'notes', maxlength: '2000', value: job.notes }),
         el('button', { class: 'primary', type: 'submit', text: 'Save job' })
-      ])
+      ]),
+      id ? deleteControl('job', job.title, { action: 'deleteJob', jobId: id }, '#/admin/jobs') : null
     ]);
   }
 
@@ -848,11 +851,32 @@
     return el('select', { id: id, name: id }, options);
   }
 
-  function assigneeOptions(selected, excluding) {
+  function assignedIds(job) {
+    return String(job.assignees || '').split(',').filter(Boolean);
+  }
+
+  function assigneePicker(job) {
+    var selected = assignedIds(job);
+    var workers = state.admin.workers.filter(function (worker) {
+      return worker.active || selected.indexOf(worker.workerId) !== -1;
+    });
+    return el('fieldset', { class: 'assignees' }, [
+      el('legend', { text: 'Assignees' }),
+      el('p', { class: 'meta', text: 'Leave all names unchecked to keep the job Unassigned.' })
+    ].concat(workers.map(function (worker) {
+      return el('label', { class: 'check' }, [
+        el('input', { type: 'checkbox', name: 'assignees', value: worker.workerId,
+          checked: selected.indexOf(worker.workerId) !== -1 }),
+        worker.name + (worker.active ? '' : ' (inactive)')
+      ]);
+    })));
+  }
+
+  function assigneeOptions(excluding) {
     return [el('option', { value: '', text: 'Unassigned' })].concat(state.admin.workers.filter(function (worker) {
-      return worker.workerId !== excluding && (worker.active || worker.workerId === selected);
+      return worker.workerId !== excluding && worker.active;
     }).map(function (worker) {
-      return el('option', { value: worker.workerId, text: worker.name, selected: worker.workerId === selected });
+      return el('option', { value: worker.workerId, text: worker.name });
     }));
   }
 
@@ -868,7 +892,7 @@
       dueDate: form.dueDate.value,
       fieldTag: form.fieldTag.value,
       equipmentTag: form.equipmentTag.value,
-      assignee: form.assignee.value,
+      assignees: new FormData(form).getAll('assignees').join(','),
       active: form.active.checked,
       notes: form.notes.value
     }).then(function (result) {
@@ -940,23 +964,39 @@
         el('button', { class: 'primary', type: 'submit', text: 'Save person' }),
         id && worker.role === 'admin' ? el('button', { class: 'secondary', type: 'button', text: 'Clear PIN delay', onClick: function () { clearLock(id); } }) : null
       ]),
-      id && id !== state.worker.id ? deletePersonForm(worker) : null
+      id && id !== state.worker.id ? deleteControl('worker', worker.name,
+        { action: 'deleteWorker', workerId: worker.workerId }, '#/admin/people') : null
     ]);
   }
 
-  function deletePersonForm(worker) {
-    return el('details', {}, [
-      el('summary', { class: 'tap', text: 'Delete worker' }),
+  function deleteControl(kind, name, request, destination) {
+    var worker = kind === 'worker';
+    var cancel = el('button', { class: 'secondary', type: 'button', text: 'Cancel', autofocus: true,
+      onClick: function () { dialog.close(); } });
+    var submit = el('button', { class: 'danger', type: 'submit', text: 'Delete' });
+    var dialog = el('dialog', { class: 'delete-dialog', 'aria-labelledby': 'delete-heading' }, [
+      el('h2', { id: 'delete-heading', text: 'Delete ' + name + '?' }),
+      el('p', { text: 'This permanently deletes the ' + kind + '. Check-offs stay in history.' }),
       el('form', { onSubmit: function (event) {
         event.preventDefault();
-        var form = event.target;
-        if (!window.confirm('Delete ' + worker.name + '? Their check-offs will stay in history.')) return;
-        adminUpdate({ action: 'deleteWorker', workerId: worker.workerId, assignee: form.reassign.value, confirmed: true }, 'Worker deleted.', '#/admin/people');
+        submit.disabled = true;
+        cancel.disabled = true;
+        var body = Object.assign({ confirmed: true }, request);
+        if (worker) body.assignee = event.target.elements.reassign.value;
+        adminUpdate(body, worker ? 'Worker deleted.' : 'Job deleted.', destination);
       } }, [
-        el('label', { htmlFor: 'reassign', text: 'Move open jobs to' }),
-        el('select', { id: 'reassign', name: 'reassign' }, assigneeOptions('', worker.workerId)),
-        el('button', { class: 'secondary', type: 'submit', text: 'Confirm delete' })
+        worker ? el('label', { htmlFor: 'reassign', text: 'Move open jobs with no other assignees to' }) : null,
+        worker ? el('select', { id: 'reassign', name: 'reassign' }, assigneeOptions(request.workerId)) : null,
+        el('div', { class: 'row-actions' }, [cancel, submit])
       ])
+    ]);
+    dialog.addEventListener('cancel', function (event) {
+      if (submit.disabled) event.preventDefault();
+    });
+    return el('div', {}, [
+      el('button', { class: 'secondary', type: 'button', text: 'Delete ' + kind,
+        onClick: function () { dialog.showModal(); } }),
+      dialog
     ]);
   }
 
@@ -1098,7 +1138,10 @@
         refreshJobs();
       }
     });
-    setInterval(function () { flush(); }, 15000);
+    setInterval(function () {
+      flush();
+      if (route().name === 'home' && document.visibilityState === 'visible') refreshJobs();
+    }, 15000);
 
     openDb().then(function (db) {
       state.db = db;
@@ -1111,7 +1154,7 @@
         state.token = session.token;
         state.worker = session.worker;
       }
-      if (jobs && jobs.version === 13 && state.worker && jobs.workerId === state.worker.id) {
+      if (jobs && (jobs.version === 13 || jobs.version === 14) && state.worker && jobs.workerId === state.worker.id) {
         state.jobs = jobs;
       }
       if (Array.isArray(queue)) state.pending = queue;

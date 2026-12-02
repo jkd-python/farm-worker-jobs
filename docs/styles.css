@@ -110,7 +110,7 @@ label.tap {
   align-items: center;
 }
 
-button.primary, button.secondary, nav a, nav button, .text-button, .card, .check, input, select, textarea {
+button.primary, button.secondary, button.danger, nav a, nav button, .text-button, .card, .check, input, select, textarea {
   min-height: 48px;
 }
 
@@ -181,7 +181,7 @@ input, select, textarea {
 
 textarea { min-height: 6rem; resize: vertical; }
 
-button.primary, button.secondary {
+button.primary, button.secondary, button.danger {
   display: block;
   width: 100%;
   margin-top: 0.9rem;
@@ -242,3 +242,30 @@ img.preview[hidden] { display: none; }
 }
 
 .list-line small { display: block; color: var(--ink); font-weight: 400; }
+
+.assignees {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 0.9rem 0 0;
+  padding: 0.45rem 0.8rem;
+}
+
+.assignees legend { font-weight: 600; }
+.assignees p, .assignees .check { margin: 0; }
+
+.delete-dialog {
+  width: min(calc(100% - 2rem), 28rem);
+  padding: 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--page);
+}
+
+.delete-dialog::backdrop { background: rgba(3, 3, 3, 0.55); }
+
+button.danger {
+  border: 2px solid #9F2222;
+  color: #FFFFFF;
+  background: #9F2222;
+}

@@ -518,9 +518,14 @@ def normalize_equipment(raw):
         'type': type_name,
         'archived': as_bool(raw.get('archived')),
     }
-    serial = first_text(raw, ('serialNumber', 'serial', 'productIdentificationNumber', 'vin'))
-    if serial:
-        row['serial'] = serial
+    for key, aliases in (
+        ('serial', ('serialNumber', 'serial')),
+        ('pin', ('productIdentificationNumber', 'pin', 'PIN')),
+        ('vin', ('vin', 'VIN')),
+    ):
+        identifier = first_text(raw, aliases)
+        if identifier:
+            row[key] = identifier
     return row
 
 
