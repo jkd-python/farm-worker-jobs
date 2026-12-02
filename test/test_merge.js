@@ -272,14 +272,39 @@ test('thirty-one fields stay thirty-one fields on a second run', () => {
   assert.equal(new Set(ids).size, 31);
 });
 
-test('equipment gets a cleaned default once and preserves edits on resync', () => {
+
+test('equipment removes identifiers but preserves make, model, unit numbers, and parentheses', () => {
+  const guid = '090dbefc-7d8f-4cef-b23a-ea073bf6dadc';
+  const hash = 'cafebabe'.repeat(8);
+  const name = 'John Deere 1770 Planter (Unit 4)';
+  assert.equal(Merge.equipmentDisplayName({
+    name: name + ' (S/N ABC123) - PIN: 1RW12345678901234 | ' + guid + ' ' + hash
+  }), name);
+  assert.equal(Merge.equipmentDisplayName({ name: 'John Deere 8R 410 / Unit #2' }), 'John Deere 8R 410 / Unit #2');
+  assert.equal(Merge.equipmentDisplayName({ name: '8420' }), '8420');
+  assert.equal(Merge.equipmentDisplayName({ name: 'Deere Model 99 QZ-1', serial: 'QZ-1' }), 'Deere Model 99');
+  assert.equal(Merge.equipmentDisplayName({ name: guid, category: 'Tractor' }), 'Tractor');
+  assert.equal(Merge.equipmentDisplayName({ name: '', type: 'Drawn planter' }), 'Drawn planter');
+  assert.equal(Merge.equipmentDisplayName({ name: '' }), 'Unnamed equipment');
+});
+
+test('equipment repairs legacy defaults and preserves edits and notes on resync', () => {
   const options = { key: Merge.EQUIPMENT_KEY, columns: Merge.EQUIPMENT_COLUMNS, now: fieldOptions.now };
-  const source = { deereId: 'machine-1', name: 'John Deere 1770 Planter (ABC) - S/N 123456' };
-  const first = Merge.mergeDeereRows([], [source], options);
-  assert.equal(first.rows[0].DisplayName, 'Planter');
-  assert.ok(first.initializeNames.has(first.rows[0]));
-  first.rows[0].DisplayName = 'North planter';
-  const second = Merge.mergeDeereRows(first.rows, [{ ...source, name: 'New name' }], options);
-  assert.equal(second.rows[0].DisplayName, 'North planter');
-  assert.equal(second.initializeNames.size, 0);
+  const incoming = [
+    { deereId: 'm1', name: '8420' },
+    { deereId: 'm2', name: 'John Deere 1770 Planter (Unit 4)' },
+    { deereId: 'm3', name: 'John Deere 9R 590' }
+  ];
+  const old = [
+    { DeereEquipmentId: 'm1', Name: '8420', DisplayName: 'Unnamed equipment', Notes: 'keep' },
+    { DeereEquipmentId: 'm2', Name: incoming[1].name, DisplayName: 'Planter' },
+    { DeereEquipmentId: 'm3', Name: incoming[2].name, DisplayName: 'Unnamed equipment', DisplayNameEdited: 'Y' }
+  ];
+  const first = Merge.mergeDeereRows(old, incoming, options);
+  assert.deepEqual(first.rows.map(row => row.DisplayName), ['8420', incoming[1].name, 'Unnamed equipment']);
+  assert.equal(first.rows[0].Notes, 'keep');
+  assert.equal(first.displayNameWrites.size, 2);
+  const second = Merge.mergeDeereRows(first.rows, incoming, options);
+  assert.equal(second.rows.length, 3);
+  assert.equal(second.displayNameWrites.size, 0);
 });

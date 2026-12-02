@@ -285,12 +285,18 @@ var Recurrence = (function () {
     return { ok: true, duplicate: true };
   }
 
+  function assigneeIds(value) {
+    return Array.from(new Set(String(value || '').split(',').map(function (id) {
+      return id.trim();
+    }).filter(Boolean)));
+  }
+
   function selectWorkerJobs(jobs, workerId, now) {
     var week = [];
     var month = [];
     var oneTime = [];
     (jobs || []).forEach(function (job) {
-      if (!job || String(job.assignee) !== String(workerId)) return;
+      if (!job || assigneeIds(job.assignees).indexOf(String(workerId)) === -1) return;
       if (!isActiveValue(job.active)) return;
       if (job.frequency === 'one-time') {
         if (!job.completed && validDueDate(job.dueDate)) {
@@ -346,6 +352,7 @@ var Recurrence = (function () {
     pickerLabels: pickerLabels,
     sameWorkerCompletion: sameWorkerCompletion,
     isActiveValue: isActiveValue,
+    assigneeIds: assigneeIds,
     selectWorkerJobs: selectWorkerJobs
   };
 })();

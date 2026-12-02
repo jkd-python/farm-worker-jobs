@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const Recurrence = require('../apps-script/Recurrence');
+const { HEADERS } = require('../apps-script/Setup');
+
+function fixture() {
+  const now = Recurrence.atChicago(2026, 12, 1, 12).getTime();
+  let clock = now;
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [clock])); }
+    static now() { return clock; }
+  }
+  const tabs = {
+    Workers: [
+      { WorkerID: 'admin', Name: 'Admin', Role: 'admin', Active: 'TRUE' },
+      { WorkerID: 'a', Name: 'Worker A', Role: 'worker', Active: 'TRUE' },
+      { WorkerID: 'b', Name: 'Worker B', Role: 'worker', Active: 'TRUE' },
+      { WorkerID: 'c', Name: 'Worker C', Role: 'worker', Active: 'TRUE' }
+    ],
+    Jobs: [
+      { JobID: 'shared', Title: 'Shared job', Frequency: 'weekly', Assignees: 'a, b', Active: 'TRUE' },
+      { JobID: 'solo', Title: 'Solo job', Frequency: 'weekly', Assignees: 'a', Active: 'TRUE' }
+    ],
+    Completions: [],
+    Fields: [],
+    Equipment: []
+  };
+  const context = vm.createContext({
+    Date: FixedDate, Recurrence, HEADERS,
+    readSheet_: tab => ({ rows: tabs[tab].map(row => ({ ...row })) }),
+    readColumns_: (tab, columns) => ({
+      rows: tabs[tab].map((row, index) => ({
+        _sheetRow: index + 2, ...Object.fromEntries(columns.map(column => [column, row[column] ?? '']))
+      }))
+    }),
+    writeColumns_: (tab, rows, columns) => rows.forEach(row => {
+      const target = row._sheetRow ? tabs[tab][row._sheetRow - 2] : {};
+      for (const column of columns) if (Object.hasOwn(row, column)) target[column] = row[column];
+      if (!row._sheetRow) tabs[tab].push(target);
+    }),
+    sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1) }),
+    SpreadsheetApp: { flush() {} },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.js'), 'utf8'), context);
+  // Tokens stand in for authenticated worker IDs. Production auth is outside this fixture.
+  context.requireWorker_ = body => tabs.Workers.find(worker => worker.WorkerID === body.token);
+  return {
+    tabs,
+    call: (action, token, body = {}) => context.handle_({ action, token, ...body }),
+    nextWeek: () => { clock += 7 * 24 * 60 * 60 * 1000; }
+  };
+}
+
+test('shared check-off counts once for everyone and stale copies cannot complete the next period', () => {
+  const { tabs, call, nextWeek } = fixture();
+  const shared = worker => call('myJobs', worker).week.find(job => job.jobId === 'shared');
+  assert.ok(shared('a'));
+  assert.ok(shared('b'));
+  assert.equal(shared('c'), undefined);
+  const checkOff = { jobId: 'shared', scheduleKey: 'weekly:' };
+  assert.equal(call('complete', 'c', { ...checkOff, completionId: 'check-cccc' }).ok, false);
+  assert.equal(call('complete', 'a', { ...checkOff, completionId: 'check-aaaa' }).ok, true);
+  assert.equal(shared('a'), undefined);
+  assert.equal(shared('b'), undefined);
+  nextWeek();
+  assert.ok(shared('b'));
+  assert.equal(call('complete', 'b', { ...checkOff, completionId: 'check-bbbb' }).duplicate, true);
+  assert.ok(shared('b'));
+  assert.equal(tabs.Completions.length, 1);
+  assert.equal(tabs.Completions[0].WorkerName, 'Worker A');
+  assert.equal(tabs.Completions[0].JobTitle, 'Shared job');
+});
+
+test('permanent deletes preserve legacy history and keep surviving assignees', () => {
+  const { tabs, call } = fixture();
+  tabs.Completions.push({ CompletionID: 'legacy-check', JobID: 'shared', WorkerID: 'a', CompletedAt: '2020-01-01T12:00:00Z' });
+
+  assert.equal(call('deleteWorker', 'admin', { workerId: 'a' }).ok, false);
+  assert.equal(call('deleteJob', 'admin', { jobId: 'shared' }).ok, false);
+  assert.equal(call('deleteWorker', 'admin', { workerId: 'admin', confirmed: true }).ok, false);
+  assert.equal(call('deleteWorker', 'b', { workerId: 'a', confirmed: true }).ok, false);
+  assert.equal(tabs.Workers.length, 4);
+  assert.equal(tabs.Jobs.length, 2);
+
+  assert.equal(call('deleteWorker', 'admin', { workerId: 'a', assignee: 'c', confirmed: true }).ok, true);
+  assert.equal(tabs.Workers.some(row => row.WorkerID === 'a'), false);
+  assert.equal(tabs.Jobs[0].Assignees, 'b');
+  assert.equal(tabs.Jobs[1].Assignees, 'c');
+  assert.equal(call('deleteJob', 'admin', { jobId: 'shared', confirmed: true }).ok, true);
+  assert.equal(tabs.Jobs.some(row => row.JobID === 'shared'), false);
+
+  const history = call('completions', 'admin').completions[0];
+  assert.equal(history.workerName, 'Worker A');
+  assert.equal(history.jobTitle, 'Shared job');
+  assert.equal(tabs.Completions[0].WorkerName, 'Worker A');
+  assert.equal(tabs.Completions[0].JobTitle, 'Shared job');
+});

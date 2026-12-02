@@ -39,6 +39,7 @@ function handle_(body) {
   if (action === 'saveJob') return saveJob_(body);
   if (action === 'listWorkers') return listWorkers_(body);
   if (action === 'saveWorker') return saveWorker_(body);
+  if (action === 'deleteJob') return deleteJob_(body);
   if (action === 'deleteWorker') return deleteWorker_(body);
   if (action === 'saveDisplayName') return saveDisplayName_(body);
   if (action === 'lists') return lists_(body);
@@ -55,7 +56,9 @@ function withLock_(fn) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    return fn();
+    var result = fn();
+    SpreadsheetApp.flush();
+    return result;
   } finally {
     lock.releaseLock();
   }
@@ -167,7 +170,7 @@ function jobView_(row, fields, equipment, completed) {
     fieldLabel: labelFrom_(fields, 'DeereFieldId', row.FieldTag),
     equipmentTag: String(row.EquipmentTag || ''),
     equipmentLabel: labelFrom_(equipment, 'DeereEquipmentId', row.EquipmentTag),
-    assignee: String(row.Assignee || ''),
+    assignees: Recurrence.assigneeIds(row.Assignees).join(','),
     active: Recurrence.isActiveValue(row.Active),
     nextDueDate: frequency === 'one-time' ? '' : nextDue,
     dueDate: Recurrence.validDueDate(row.DueDate),
@@ -320,9 +323,10 @@ function saveJob_(body) {
   if (['one-time', 'weekly', 'monthly'].indexOf(frequency) === -1) {
     return { ok: false, error: 'Pick a frequency' };
   }
-  var assignee = String(body.assignee || '').trim();
   var dueDate = frequency === 'one-time' ? Recurrence.validDueDate(body.dueDate) : '';
   if (frequency === 'one-time' && !dueDate) return { ok: false, error: 'Pick a valid due date' };
+  if (typeof body.assignees !== 'string') return { ok: false, error: 'Refresh the app before saving assignments' };
+  var assignees = Recurrence.assigneeIds(body.assignees);
   var fieldTag = String(body.fieldTag || '').trim().slice(0, 120);
   var equipmentTag = String(body.equipmentTag || '').trim().slice(0, 120);
   var notes = String(body.notes == null ? '' : body.notes).slice(0, 2000);
@@ -332,9 +336,11 @@ function saveJob_(body) {
   return withLock_(function () {
     var gate = requireAdmin_(body);
     if (gate.error) return { ok: false, error: gate.error };
-    var assigned = assignee && findWorker_(assignee);
-    if (assignee && (!assigned || Recurrence.isActiveValue(assigned.Deleted))) {
-      return { ok: false, error: 'Pick an available assignee' };
+    var workers = new Set(readColumns_('Workers', ['WorkerID', 'Deleted']).rows.filter(function (row) {
+      return !Recurrence.isActiveValue(row.Deleted);
+    }).map(function (row) { return String(row.WorkerID); }));
+    if (assignees.some(function (id) { return !workers.has(id); })) {
+      return { ok: false, error: 'Pick available assignees' };
     }
     var data = readColumns_('Jobs', HEADERS.Jobs);
     if (!requestedId) {
@@ -345,7 +351,7 @@ function saveJob_(body) {
         Frequency: frequency,
         FieldTag: fieldTag,
         EquipmentTag: equipmentTag,
-        Assignee: assignee,
+        Assignees: assignees.join(','),
         Active: active,
         NextDueDate: frequency === 'one-time' ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
         DueDate: dueDate,
@@ -364,7 +370,7 @@ function saveJob_(body) {
     row.Frequency = frequency;
     row.FieldTag = fieldTag;
     row.EquipmentTag = equipmentTag;
-    row.Assignee = assignee;
+    row.Assignees = assignees.join(',');
     row.Active = active;
     row.Notes = notes;
     row.DueDate = dueDate;
@@ -482,20 +488,57 @@ function deleteWorker_(body) {
       return row !== target && String(row.WorkerID) === assignee && Recurrence.isActiveValue(row.Active);
     })) return { ok: false, error: 'Pick an available assignee' };
 
-    var completed = completedJobs_();
-    var open = readColumns_('Jobs', ['JobID', 'Assignee', 'Frequency']).rows.filter(function (job) {
-      return String(job.Assignee) === id &&
-        !(String(job.Frequency).trim().toLowerCase() === 'one-time' && completed.has(String(job.JobID)));
-    });
-    open.forEach(function (job) { job.Assignee = assignee; });
-    writeColumns_('Jobs', open, ['Assignee']);
-    // Keep the name for older completions that only recorded a WorkerID.
-    target.Active = 'FALSE';
-    target.Deleted = 'TRUE';
-    target.PinHash = target.FailedCount = target.LockedUntil = '';
-    writeColumns_('Workers', [target], ['Active', 'PinHash', 'FailedCount', 'LockedUntil', 'Deleted']);
+    removeWorkerAssignments_(new Set([id]), assignee);
+    preserveCompletionNames_(null, [target]);
+    SpreadsheetApp.flush();
+    sheet_('Workers').deleteRow(target._sheetRow);
     return { ok: true };
   });
+}
+
+function removeWorkerAssignments_(removedIds, replacementId) {
+  var completed = completedJobs_();
+  var updates = [];
+  readColumns_('Jobs', ['JobID', 'Assignees', 'Frequency']).rows.forEach(function (job) {
+    var before = Recurrence.assigneeIds(job.Assignees);
+    var remaining = before.filter(function (id) { return !removedIds.has(id); });
+    if (remaining.length === before.length) return;
+    var closed = String(job.Frequency).trim().toLowerCase() === 'one-time' && completed.has(String(job.JobID));
+    if (!remaining.length && replacementId && !closed) remaining.push(replacementId);
+    job.Assignees = remaining.join(',');
+    updates.push(job);
+  });
+  writeColumns_('Jobs', updates, ['Assignees']);
+}
+
+function deleteJob_(body) {
+  return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
+    if (body.confirmed !== true) return { ok: false, error: 'Confirm deletion' };
+    var job = readColumns_('Jobs', ['JobID', 'Title']).rows.find(function (row) {
+      return String(row.JobID) === String(body.jobId || '');
+    });
+    if (!job) return { ok: false, error: 'Job not found' };
+    preserveCompletionNames_([job], null);
+    SpreadsheetApp.flush();
+    sheet_('Jobs').deleteRow(job._sheetRow);
+    return { ok: true };
+  });
+}
+
+// Fill missing snapshots before removing a source row, including pre-v1.4 check-offs.
+function preserveCompletionNames_(jobs, workers) {
+  var titles = new Map((jobs || []).map(function (row) { return [String(row.JobID), row.Title]; }));
+  var names = new Map((workers || []).map(function (row) { return [String(row.WorkerID), row.Name]; }));
+  var updates = [];
+  readColumns_('Completions', ['JobID', 'WorkerID', 'JobTitle', 'WorkerName']).rows.forEach(function (row) {
+    var patch = { _sheetRow: row._sheetRow };
+    if (!row.JobTitle && titles.has(String(row.JobID))) patch.JobTitle = titles.get(String(row.JobID));
+    if (!row.WorkerName && names.has(String(row.WorkerID))) patch.WorkerName = names.get(String(row.WorkerID));
+    if (Object.keys(patch).length > 1) updates.push(patch);
+  });
+  writeColumns_('Completions', updates, ['JobTitle', 'WorkerName']);
 }
 
 function listItems_(tab, key) {
@@ -519,7 +562,8 @@ function saveDisplayName_(body) {
     });
     if (!row) return { ok: false, error: 'Refresh the list and try again' };
     row.DisplayName = name;
-    writeColumns_(tab, [row], ['DisplayName']);
+    if (tab === 'Equipment') row.DisplayNameEdited = 'Y';
+    writeColumns_(tab, [row], tab === 'Equipment' ? ['DisplayName', 'DisplayNameEdited'] : ['DisplayName']);
     return { ok: true };
   });
 }
@@ -558,7 +602,7 @@ function completions_(body) {
     return {
       completionId: String(row.CompletionID || ''),
       jobId: String(row.JobID || ''),
-      jobTitle: String(job.Title || ''),
+      jobTitle: String(row.JobTitle || job.Title || ''),
       workerName: String(row.WorkerName || worker.Name || ''),
       completedAt: Recurrence.formatChicagoDisplay(row.CompletedAt),
       note: String(row.Note || ''),
@@ -611,6 +655,8 @@ function normalizeIncoming_(raw, equipment) {
     archived: raw.archived === true || String(raw.archived).toLowerCase() === 'true'
   };
   if (equipment) {
+    item.pin = String(raw.pin || '').slice(0, 120);
+    item.vin = String(raw.vin || '').slice(0, 120);
     item.principalId = String(raw.principalId == null ? '' : raw.principalId).slice(0, 80);
     item.category = String(raw.category == null ? '' : raw.category).slice(0, 80);
     item.type = String(raw.type == null ? '' : raw.type).slice(0, 80);
@@ -626,6 +672,7 @@ function mergeTab_(tab, key, columns, incoming, nowIso) {
     if (item) normalized.push(item);
   });
   var needed = [key, 'DisplayName'].concat(columns);
+  if (equipment) needed.push('DisplayNameEdited');
   var existing = readColumns_(tab, needed).rows;
   var merged = Merge.mergeDeereRows(existing, normalized, {
     key: key,
@@ -633,7 +680,7 @@ function mergeTab_(tab, key, columns, incoming, nowIso) {
     now: nowIso
   });
   var writes = merged.rows.map(function (row) {
-    if (merged.initializeNames.has(row)) return row;
+    if (merged.displayNameWrites.has(row)) return row;
     var copy = Object.assign({}, row);
     delete copy.DisplayName;
     return copy;
@@ -843,7 +890,7 @@ function complete_(body) {
       if (String(data.rows[j].JobID || '') === jobId) job = data.rows[j];
     }
     if (!job) return { ok: false, error: 'Job not found' };
-    if (String(job.Assignee || '') !== String(worker.WorkerID)) {
+    if (Recurrence.assigneeIds(job.Assignees).indexOf(String(worker.WorkerID)) === -1) {
       return { ok: false, error: 'That job is not assigned to you' };
     }
     if (!Recurrence.isActiveValue(job.Active)) return { ok: false, error: 'That job is inactive' };
@@ -864,6 +911,18 @@ function complete_(body) {
     });
     if (done) return { ok: true, duplicate: true, nextDueDate: reconcileSchedule_(job, done) };
 
+    var scheduled = Recurrence.dateCellToDue(job.NextDueDate);
+    if (typeof body.scheduleKey === 'string' && body.scheduleKey !== frequency + ':' + scheduled) {
+      var alreadyDone = existingRows.some(function (row) {
+        return String(row.JobID) === jobId && row.JobFrequency + ':' + Recurrence.dateCellToDue(row.ScheduledBefore) === body.scheduleKey;
+      });
+      if (alreadyDone) return { ok: true, duplicate: true, nextDueDate: scheduled };
+      return { ok: false, error: 'This job changed. Refresh My jobs.' };
+    }
+    if (!oneTime && Recurrence.classifyJob(frequency, scheduled, completedAt) === 'upcoming') {
+      return { ok: true, duplicate: true, nextDueDate: scheduled };
+    }
+
     var photoLink = '';
     if (body.photoBase64) {
       var photo;
@@ -879,6 +938,7 @@ function complete_(body) {
     var entry = {
       CompletionID: completionId,
       JobID: jobId,
+      JobTitle: String(job.Title || ''),
       WorkerID: String(worker.WorkerID),
       WorkerName: String(worker.Name || ''),
       CompletedAt: Recurrence.formatChicago(completedAt),

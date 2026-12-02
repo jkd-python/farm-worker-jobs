@@ -1,4 +1,4 @@
-var CACHE = 'farm-jobs-v6';
+var CACHE = 'farm-jobs-v7';
 var FILES = [
   './index.html',
   './app.js',
@@ -15,7 +15,7 @@ var FILES = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(FILES);
+      return cache.addAll(FILES.map(function (url) { return new Request(url, { cache: 'reload' }); }));
     }).then(function () {
       return self.skipWaiting();
     })

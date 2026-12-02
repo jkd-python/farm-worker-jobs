@@ -91,7 +91,7 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
    The command uses `FARM_JOBS_API_URL` and `FARM_JOBS_SYNC_SECRET`. Add crew in People or on the Workers tab with Role `worker` and blank PIN columns. Add another admin in People if needed.
 
-   **Upgrade to v1.3.** Push the Apps Script files, run `setup` on the existing bound Sheet, then publish a new version of the existing Apps Script deployment before publishing the v1.3 PWA. Setup adds missing headers, purges legacy crew PINs and delays, and fills empty display names on existing lists once. It preserves saved display names and completion history. Existing sessions need to sign in again. Pending check-offs remain on the device.
+   **Upgrade to v1.4.** Push the Apps Script files, run `setup` on the existing bound Sheet, and publish a new version of the API deployment before publishing the PWA. Setup renames the old `Assignee` header in place, backfills completion names from the current source rows, and removes v1.3 deleted-worker rows after saving available history. Publish the updated sync script on the box and run or request the next Deere sync to repair old equipment labels. In Equipment, set `DisplayNameEdited` to `Y` to protect any existing custom names that resemble old automatic defaults. Edits through Lists or direct edits to Equipment display names set the flag.
 
 
 9. Put the `/exec` URL in `docs/config.js`:
@@ -144,11 +144,13 @@ Do these in order, on a machine signed into Jon's Google account. The Sheet and 
 
     `--poll-once` is quiet when `SyncRequested` is blank. A failed sync clears the flag and writes the error into `LastDeereSyncStatus`, so a bad run does not call Deere every minute. Tap **Sync from Deere** again to retry. The morning `--once` runs either way. `--poll` is the same check in a loop (minimum 30 seconds) if you would rather run one long-lived process than cron.
 
-    The sync matches Fields on `DeereFieldId` and, the first time, on the exact placeholder name. It matches Equipment on `DeereEquipmentId`. It writes only Deere columns (`Name`, `Archived`, `LastSyncedAt`, and on equipment also `PrincipalId`, `Category`, `Type`). `Notes`, `DisplayName`, and any other column you add stay as you left them. A row that disappears from Deere is kept and its `Archived` cell becomes `MissingInDeere`. An empty Deere list is refused when the sheet already has Deere ids, so a bad response cannot stamp every row missing.
+    The sync matches Fields on `DeereFieldId` and, the first time, on the exact placeholder name. It matches Equipment on `DeereEquipmentId`. Sync updates Deere columns and derives missing or outdated automatic Equipment display names. It keeps Equipment names marked `DisplayNameEdited=Y`, Fields display names, and Notes. Equipment names retain make, model, and unit labels. If the source name consists entirely of identifiers, the app uses the category or type, or “Equipment” when neither is available. A row that disappears from Deere is kept and its `Archived` cell becomes `MissingInDeere`. An empty Deere list is refused when the sheet already has Deere ids, so a bad response cannot stamp every row missing.
 
 ## Phone use
 
 Open the Pages URL in the phone browser while you have a signal, sign in, and let My jobs load once. That stores the app and the job list on the phone. Check-off, note, and photo are saved in IndexedDB and sent when the browser is back online. The page tries immediately on reconnect, again when you bring the app to the front, and every 15 seconds while it is open. One photo per check-off (the sheet has one `PhotoLink` cell). The phone shrinks it to about 2000 px on the long edge and 3 MB or less before upload. The file goes in Job Photos and the link is stored on the completion.
+
+Select one or more workers in the job form. In the Sheet, enter their worker IDs separated by commas in `Assignees`. An empty cell means Unassigned. A check-off by one assignee counts for everyone and records who did the work.
 
 A weekly job is Monday 00:00 through Sunday, America/Chicago. A monthly job is the calendar month. Checking a job off covers one period: the period `NextDueDate` already points at. If that period is still in the future, the date does not move, so a second check-off in the same week or month does not skip a period. A missed job stays overdue, and one check-off advances it only one week or one month.
 
@@ -163,7 +165,9 @@ Run against a test deployment with two crew accounts, two admin accounts, and jo
 5. Create a one-time job with a past due date and one due today. Check the former is overdue and the latter is due. Complete both and reload. Both stay out of My jobs and have blank NextDueDate.
 6. Run a Deere sync twice on the box. Check for 31 fields and the shop's expected machines and implements, with no duplicates. Edit a display name in Lists before the second sync. Verify it survives and is used in Jobs, My jobs, and job detail. Include a Sheet job with an unresolved tag and verify its raw key stays hidden. Check People and Lists for source names, IDs, serials, and hashes as well.
 7. Verify the header, buttons, fonts, logo, icons, manifest colors, and contrast against the Dickson Farm Brand Guide. Add the app to the home screen using iOS Safari and Android Chrome and launch it from the Dickson Farm icon. The repo uses GitHub Pages, Apps Script, Sheets, the existing Drive quota, and the existing Deere sync box.
-8. In People, cancel a deletion and verify the worker remains. Confirm one deletion with a replacement and another with Unassigned. Check open jobs, the namelist, and old completions. The signed-in admin cannot delete their own account, including when they are the only active admin.
+8. For checks 20–24, open each delete dialog, verify the item name, red Delete and Cancel, and cancel first. Delete a worker and a job with history, then verify removal from the Sheet, the app, and pickers. Verify the saved history still shows the names and timestamp. Test reassignment and Unassigned, and verify Inactive keeps the row. Verify self-deletion and deletion of the last active admin are blocked.
+9. For checks 25–27, assign a job to A and B. Verify it appears for both and stays off C’s list. Check it off as A and refresh B’s list. Verify the record names A. Delete A and verify another shared job is still assigned to B.
+10. For checks 9 and 28, verify Add and Edit each show exactly One-time, Weekly, and Monthly. Try saving One-time with no due date. Set a due date, then verify overdue status and that the job stays completed on reload.
 
 ## Unit tests
 

@@ -27,7 +27,7 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
   const allowed = ['#030303', '#000000', '#FFFFFF', '#0B391D', '#1B5E20', '#2F6B2B', '#FBC604'];
   const used = css.match(/#[0-9A-Fa-f]{6}/g).map(function (hex) { return hex.toUpperCase(); });
   used.forEach(function (hex) {
-    assert.ok(allowed.indexOf(hex) !== -1, hex + ' is not a brand color');
+    assert.ok(allowed.indexOf(hex) !== -1 || hex === '#9F2222', hex + ' is not an approved color');
   });
 
   const pairs = [];
@@ -35,6 +35,10 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
     const match = line.match(/(#[0-9A-Fa-f]{6})\s+on\s+(#[0-9A-Fa-f]{6})/i);
     if (match) pairs.push([match[1].toUpperCase(), match[2].toUpperCase()]);
   });
+  const danger = css.match(/\nbutton\.danger\s*\{([^}]+)\}/)[1];
+  assert.match(danger, /color:\s*#FFFFFF/);
+  assert.match(danger, /background:\s*#9F2222/);
+  pairs.push(['#FFFFFF', '#9F2222']);
   assert.ok(pairs.length >= 4);
   pairs.forEach(function (pair) {
     const ratio = contrast(pair[0], pair[1]);
@@ -51,7 +55,7 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
 });
 
 test('tap targets are at least 48px and the header logo is 72px with clear space', () => {
-  assert.match(css, /button\.primary,\s*button\.secondary,\s*nav a,\s*nav button,\s*\.text-button,\s*\.card,\s*\.check,\s*input,\s*select,\s*textarea\s*\{[^}]*min-height:\s*48px/);
+  assert.match(css, /button\.primary,\s*button\.secondary,\s*button\.danger,\s*nav a,\s*nav button,\s*\.text-button,\s*\.card,\s*\.check,\s*input,\s*select,\s*textarea\s*\{[^}]*min-height:\s*48px/);
   assert.match(css, /\.logo\s*\{[^}]*height:\s*72px/);
   const header = css.match(/\.header-inner\s*\{([^}]+)\}/)[1];
   const padding = header.match(/padding:\s*(\d+)px/)[1];
