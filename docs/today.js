@@ -21,6 +21,21 @@ var Today = (function () {
     var date = parts.year + '-' + parts.month + '-' + parts.day;
     var end = new Date(Date.parse(date + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
     view.displayDue = job.dueDate || job.calendarDue || job.nextDueDate || date;
+    if (job.frequency === 'weekly' || job.frequency === 'monthly') {
+      var start = new Date(view.displayDue + 'T00:00:00Z');
+      var deadline = new Date(start);
+      if (job.frequency === 'weekly') {
+        deadline.setUTCDate(start.getUTCDate() + (7 - start.getUTCDay()) % 7);
+      } else {
+        deadline.setUTCMonth(start.getUTCMonth() + 1, 0);
+      }
+      var lastDay = deadline.toISOString().slice(0, 10);
+      if (view.displayDue <= date && date <= lastDay) {
+        view.displayDue = lastDay;
+        view.status = 'today';
+        return view;
+      }
+    }
     view.status = view.displayDue < date ? 'overdue' : view.displayDue === date ? 'today' :
       view.displayDue <= end ? 'week' : 'later';
     return view;

@@ -182,7 +182,7 @@ test('hours validation, shared completion, manual fallback and admin correction'
   assert.equal(tabs.Completions[0].HoursAtCompletion, 100);
   assert.equal(tabs.Completions[0].WorkerName, 'Worker A');
   assert.equal(view('b').lastDoneHours, 100);
-  assert.equal(call('complete', 'b', { ...check, completionId: 'hours-retry' }).duplicate, true);
+  assert.equal(call('complete', 'b', { ...check, completionId: 'hours-retry' }).ok, false);
   assert.equal(call('editCompletionHours', 'a', { completionId: check.completionId, hoursAtCompletion: 90 }).ok, false);
   assert.equal(call('editCompletionHours', 'admin', { completionId: check.completionId, hoursAtCompletion: 90 }).ok, true);
   assert.equal(job.LastDoneHours, 90);

@@ -292,12 +292,16 @@
     }).catch(function (err) {
       state.rosterLoading = false;
       state.rosterFailed = true;
-      state.error = err.message || 'Could not load names';
+      state.error = '';
       render();
     });
   }
 
   function rosterScreen() {
+    if (!state.online && !state.roster) return el('section', {}, [
+      el('h2', { text: 'Who are you?' }),
+      el('p', { text: 'Connect to the internet to load names.' })
+    ]);
     if (state.rosterFailed) {
       return el('section', {}, [
         el('h2', { text: 'Who are you?' }),
@@ -386,7 +390,7 @@
 
   function homeScreen() {
     var jobs = (state.jobs.items || []).filter(function (job) {
-      return !isAdmin() || !state.workerFilter || job.assignees.split(',').includes(state.workerFilter);
+      return !isAdmin() || !state.workerFilter || String(job.assignees || job.assignee || '').split(',').includes(state.workerFilter);
     });
     var groups = Today.group(jobs, new Date());
     var sections = [
@@ -488,7 +492,7 @@
           class: 'primary',
           type: 'submit',
           text: state.busy ? 'Saving…' : 'Check off',
-          disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'later' || (job.status === 'unavailable' && !isAdmin()) : job.status === 'week' || job.status === 'later')
+          disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'later' || (job.status === 'unavailable' && !isAdmin()) : job.frequency !== 'one-time' && (job.status === 'week' || job.status === 'later'))
         })
       ]),
       pending && pending.error ? el('div', { class: 'row-actions' }, [
@@ -1182,6 +1186,7 @@
     });
     window.addEventListener('online', function () {
       state.online = true;
+      if (!state.worker) { state.rosterFailed = false; render(true); }
       flush();
       refreshJobs();
     });
@@ -1215,8 +1220,10 @@
         state.token = session.token;
         state.worker = session.worker;
       }
-      if (jobs && jobs.version === 15 && state.worker && jobs.workerId === state.worker.id) {
-        state.jobs = jobs;
+      if (jobs && [13, 14, 15].includes(jobs.version) && state.worker && jobs.workerId === state.worker.id) {
+        state.jobs = jobs.version === 15 ? jobs : Object.assign({}, jobs, {
+          items: (jobs.week || []).concat(jobs.month || [], jobs.oneTime || [])
+        });
       }
       if (Array.isArray(queue)) state.pending = queue;
     }).catch(function () {}).then(function () {

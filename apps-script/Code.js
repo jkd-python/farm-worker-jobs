@@ -955,7 +955,9 @@ function complete_(body) {
       var machine = machineFor_(readSheet_('Equipment').rows, job.EquipmentTag);
       if (!machine.DeereEquipmentId) return { ok: false, error: 'This job needs a machine' };
       var occurrence = 'hours:' + (baseline === null ? '' : baseline);
-      if (body.scheduleKey !== occurrence) return { ok: true, duplicate: true };
+      if (body.scheduleKey != null && body.scheduleKey !== '' && body.scheduleKey !== occurrence) {
+        return { ok: false, error: 'Service hours changed. Refresh My jobs before checking off again.' };
+      }
       var reading = meterHours_(machine.EngineHours);
       var manual = admin && body.hoursAtCompletion !== undefined && body.hoursAtCompletion !== '';
       hours = manual ? meterHours_(body.hoursAtCompletion) : reading;

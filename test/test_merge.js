@@ -360,3 +360,8 @@ test('engine readings preserve zero and reject an older telemetry timestamp', ()
   assert.equal(stale.rows[0].EngineHours, 0);
   assert.equal(stale.rows[0].EngineHoursAt, '2026-12-02T11:00:00Z');
 });
+
+test('equipment names strip attached serial suffixes without losing the Deere model', () => {
+  assert.equal(Merge.equipmentDisplayName({ name: '4930013217' }), '4930');
+  assert.equal(Merge.equipmentDisplayName({ name: 'Dickson_8R 370185393' }), 'Dickson 8R 370');
+});

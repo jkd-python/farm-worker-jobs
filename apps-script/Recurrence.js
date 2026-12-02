@@ -264,11 +264,22 @@ var Recurrence = (function () {
 
   function pickerLabels(workers) {
     var counts = new Map();
-    return (workers || []).slice().sort(function (a, b) {
+    var entries = (workers || []).slice().sort(function (a, b) {
       return String(a.workerId).localeCompare(String(b.workerId));
-    }).map(function (worker) {
-      var parts = nameParts(worker.name);
-      var label = labelAt(parts.first, parts.last, 1);
+    }).map(function (worker) { return { worker: worker, parts: nameParts(worker.name) }; });
+    return entries.map(function (entry) {
+      var worker = entry.worker;
+      var parts = entry.parts;
+      var length = 1;
+      var peers = entries.filter(function (other) {
+        return other !== entry && other.worker.role === worker.role &&
+          other.parts.first.toLowerCase() === parts.first.toLowerCase() &&
+          other.parts.last.toLowerCase() !== parts.last.toLowerCase();
+      });
+      while (length < parts.last.length && peers.some(function (other) {
+        return other.parts.last.slice(0, length).toLowerCase() === parts.last.slice(0, length).toLowerCase();
+      })) length++;
+      var label = labelAt(parts.first, parts.last, length);
       var key = worker.role + ':' + label;
       var count = (counts.get(key) || 0) + 1;
       counts.set(key, count);

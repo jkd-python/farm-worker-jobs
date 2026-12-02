@@ -89,6 +89,9 @@ var Merge = (function () {
       var escaped = String(identifier).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       name = name.replace(new RegExp('(^|[^a-z0-9])' + escaped + '(?=$|[^a-z0-9])', 'gi'), '$1 ');
     });
+    name = name.replace(/_/g, ' ').replace(/\b(\d{4})\d{6}\b/g, '$1')
+      .replace(/\b(\d[RM]\s+\d{3})\d{6}\b/gi, '$1')
+      .replace(/_/g, ' ');
     var stripped = stripEquipmentTokens(name);
     if (stripped === original) return original;
     return stripped
@@ -128,7 +131,7 @@ var Merge = (function () {
       name: row.Name, deereId: row[EQUIPMENT_KEY], principalId: row.PrincipalId, category: row.Category, type: row.Type, model: row.Model
     };
     var oldDefault = cleanedName(previous, EQUIPMENT_KEY);
-    return current === oldDefault || current === cleanedName(inc, EQUIPMENT_KEY) ||
+    return current !== cleanEquipmentLabel(current, []) || current === oldDefault || current === cleanedName(inc, EQUIPMENT_KEY) ||
       current === equipmentDisplayName(previous) ||
       [previous.category, previous.type, inc.category, inc.type].some(function (label) {
         return current === cleanEquipmentLabel(label, []);
