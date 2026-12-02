@@ -516,6 +516,8 @@ def normalize_equipment(raw):
         'name': first_text(raw, ('name', 'equipmentName')),
         'category': category,
         'type': type_name,
+        'model': first_text(raw, ('model', 'model.name')),
+        'make': first_text(raw, ('make', 'make.name')),
         'archived': as_bool(raw.get('archived')),
     }
     for key, aliases in (

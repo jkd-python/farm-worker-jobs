@@ -114,6 +114,8 @@ class NormalizeTests(unittest.TestCase):
             'name': '8420',
             'category': 'Tractor',
             'type': '4WD',
+            'model': '',
+            'make': '',
             'archived': False,
         })
         self.assertEqual(rows[1]['deereId'], 'implement-9')
@@ -122,6 +124,13 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(rows[1]['principalId'], 'principal-9')
         self.assertFalse(rows[1]['archived'])
         self.assertNotIn('notes', rows[0])
+
+    def test_equipment_model_and_make_unwrap_names(self):
+        for model, make in (({'name': 'S780'}, {'name': 'John Deere'}),
+                            ('S780', 'John Deere')):
+            row = normalize_equipment({'id': 'm1', 'model': model, 'make': make})
+            self.assertEqual(row['model'], 'S780')
+            self.assertEqual(row['make'], 'John Deere')
 
     def test_blank_category_uses_the_type_field(self):
         filled = deere_client.normalize_equipment({

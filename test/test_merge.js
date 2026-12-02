@@ -63,7 +63,7 @@ test('owned-column writes batch contiguous rows and split gaps', () => {
 
 test('sync columns are the Deere columns only', () => {
   assert.deepEqual(Merge.FIELD_COLUMNS, ['Name', 'Archived', 'LastSyncedAt']);
-  assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt']);
+  assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model']);
   assert.equal(Merge.FIELD_COLUMNS.indexOf('Notes'), -1);
   assert.equal(Merge.FIELD_COLUMNS.indexOf('DisplayName'), -1);
   assert.equal(Merge.EQUIPMENT_COLUMNS.indexOf('Notes'), -1);
@@ -306,5 +306,45 @@ test('equipment repairs legacy defaults and preserves edits and notes on resync'
   assert.equal(first.displayNameWrites.size, 2);
   const second = Merge.mergeDeereRows(first.rows, incoming, options);
   assert.equal(second.rows.length, 3);
+  assert.equal(second.displayNameWrites.size, 0);
+});
+
+test('equipment uses model and type only when the nickname is unusable', () => {
+  const serial = 'SYNTHETIC123456789';
+  const cases = [
+    [{ name: serial, serial, model: 'S780', type: 'Combine', make: 'John Deere' }, 'S780 Combine'],
+    [{ name: serial, pin: serial, model: '8345RT', type: 'Track Tractor' }, '8345RT Track Tractor'],
+    [{ name: serial, serial, model: 'S780 Combine', type: 'Combine' }, 'S780 Combine'],
+    [{ name: '', model: 'S780 cOmBiNe', type: 'Combine' }, 'S780 cOmBiNe'],
+    [{ name: '', model: 'S780', category: 'Harvester' }, 'S780'],
+    [{ name: 'JD 9570 #1', model: '9570', type: 'Combine' }, 'JD 9570 #1'],
+    [{ name: 'JD1770NT Planter', model: '1770NT', type: 'Planter' }, 'JD1770NT Planter'],
+    [{ name: '8420', model: '8420', type: 'Tractor' }, '8420'],
+    [{ name: '', category: 'Harvester', type: 'Combine' }, 'Harvester'],
+    [{ name: serial, serial }, 'Equipment'],
+    [{ name: '  ' }, 'Unnamed equipment']
+  ];
+  cases.forEach(([row, expected]) => assert.equal(Merge.equipmentDisplayName(row), expected));
+});
+
+test('equipment refreshes generic defaults with model, persists it, and respects edits', () => {
+  const options = { key: Merge.EQUIPMENT_KEY, columns: Merge.EQUIPMENT_COLUMNS, now: fieldOptions.now };
+  const defaults = ['Combine', 'Harvester', 'Equipment', 'Unnamed equipment'];
+  const existing = defaults.flatMap((DisplayName, index) => [
+    { DeereEquipmentId: 'm' + index, Name: '', Category: 'Harvester', Type: 'Combine', Model: 'S780', DisplayName },
+    { DeereEquipmentId: 'edited' + index, Name: '', Category: 'Harvester', Type: 'Combine', Model: 'S780', DisplayName, DisplayNameEdited: 'Y' }
+  ]);
+  existing.push({ DeereEquipmentId: 'old-model', Name: '', Model: 'S770', Type: 'Combine', DisplayName: 'S770 Combine' });
+  const incoming = existing.map(row => ({ deereId: row.DeereEquipmentId, name: '', model: 'S780', category: 'Harvester', type: 'Combine' }));
+  const first = Merge.mergeDeereRows(existing, incoming, options);
+  first.rows.forEach((row, index) => {
+    assert.equal(row.DisplayName, row.DisplayNameEdited === 'Y' ? existing[index].DisplayName : 'S780 Combine');
+    assert.equal(row.Model, 'S780');
+  });
+  assert.equal(first.displayNameWrites.size, 5);
+  const plan = Merge.writePlan(first.rows, Merge.EQUIPMENT_KEY, Merge.EQUIPMENT_COLUMNS);
+  assert.ok(plan.some(cell => cell.column === 'Model' && cell.value === 'S780'));
+  assert.equal(plan.some(cell => cell.column === 'DisplayName'), false);
+  const second = Merge.mergeDeereRows(first.rows, incoming, options);
   assert.equal(second.displayNameWrites.size, 0);
 });
