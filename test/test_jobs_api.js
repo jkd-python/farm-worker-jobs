@@ -57,6 +57,35 @@ function fixture() {
   };
 }
 
+test('app lists hide archived equipment and fields while existing jobs retain their labels', () => {
+  const { tabs, context } = fixture();
+  context.readSettings_ = () => ({});
+  const archivedValues = [true, 'TRUE', 'true', 'Y', '  tRuE  ', ' y '];
+  const visibleValues = ['', false, 'FALSE', 'NO', 0, '0', 'MissingInDeere'];
+  for (const [tab, key] of [['Equipment', 'DeereEquipmentId'], ['Fields', 'DeereFieldId']]) {
+    archivedValues.forEach((Archived, index) => tabs[tab].push({
+      [key]: `archived-${index}`, DisplayName: `${tab} archived ${index}`, Archived
+    }));
+    visibleValues.forEach((Archived, index) => tabs[tab].push({
+      [key]: `visible-${index}`, DisplayName: `${tab} visible ${index}`, Archived
+    }));
+  }
+  tabs.Jobs[0].EquipmentTag = 'archived-0';
+  tabs.Jobs[0].FieldTag = 'archived-1';
+  const before = JSON.stringify(tabs);
+
+  const lists = context.lists_({ token: 'admin' });
+  assert.equal(lists.ok, true);
+  for (const items of [lists.equipment, lists.fields]) {
+    assert.deepEqual(Array.from(items, item => item.key), visibleValues.map((_, index) => `visible-${index}`));
+    assert.equal(items[0].row, archivedValues.length + 2);
+  }
+  const job = context.allJobViews_().find(item => item.jobId === 'shared');
+  assert.equal(job.equipmentLabel, 'Equipment archived 0');
+  assert.equal(job.fieldLabel, 'Fields archived 1');
+  assert.equal(JSON.stringify(tabs), before);
+});
+
 test('shared check-off counts once for everyone and stale copies cannot complete the next period', () => {
   const { tabs, call, nextWeek } = fixture();
   const shared = worker => call('myJobs', worker).week.find(job => job.jobId === 'shared');
