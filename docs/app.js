@@ -4,7 +4,7 @@
     db: null,
     token: '',
     worker: null,
-    jobs: { week: [], month: [] },
+    jobs: { items: [] },
     pending: [],
     online: navigator.onLine,
     notice: '',
@@ -292,12 +292,16 @@
     }).catch(function (err) {
       state.rosterLoading = false;
       state.rosterFailed = true;
-      state.error = err.message || 'Could not load names';
+      state.error = '';
       render();
     });
   }
 
   function rosterScreen() {
+    if (!state.online && !state.roster) return el('section', {}, [
+      el('h2', { text: 'Who are you?' }),
+      el('p', { text: 'Connect to the internet to load names.' })
+    ]);
     if (state.rosterFailed) {
       return el('section', {}, [
         el('h2', { text: 'Who are you?' }),
@@ -359,7 +363,7 @@
       state.token = result.token;
       state.worker = result.worker;
       if (!isAdmin() && location.hash.indexOf('#/admin/') === 0) location.hash = '#/';
-      if (state.jobs.workerId !== state.worker.id) state.jobs = { week: [], month: [] };
+      if (state.jobs.workerId !== state.worker.id) state.jobs = { items: [] };
       render(true);
       return saveSession().then(refreshJobs).then(flush);
     }).catch(function (err) {
@@ -372,7 +376,8 @@
   function signOut() {
     state.token = '';
     state.worker = null;
-    state.jobs = { week: [], month: [] };
+    state.jobs = { items: [] };
+    state.workerFilter = '';
     state.admin = null;
     state.adminFailed = false;
     state.notice = '';
@@ -384,19 +389,39 @@
   }
 
   function homeScreen() {
-    var week = state.jobs.week || [];
-    var month = state.jobs.month || [];
-    var oneTime = state.jobs.oneTime || [];
+    var jobs = (state.jobs.items || []).filter(function (job) {
+      return !isAdmin() || !state.workerFilter || String(job.assignees || job.assignee || '').split(',').includes(state.workerFilter);
+    });
+    var groups = Today.group(jobs, new Date());
+    var sections = [
+      ['overdue', 'Overdue', 'No overdue jobs'],
+      ['today', 'Due today', 'Nothing due today'],
+      ['week', 'This week', 'Nothing else due this week']
+    ];
+    var hasDue = sections.some(function (section) { return groups[section[0]].length; });
+    var filter = isAdmin() ? el('div', {}, [
+      el('label', { htmlFor: 'today-worker', text: 'Worker' }),
+      el('select', { id: 'today-worker', onChange: function (event) {
+        state.workerFilter = event.target.value;
+        render(true);
+      } }, [el('option', { value: '', text: 'All workers' })].concat((state.jobs.workers || []).map(function (worker) {
+        return el('option', { value: worker.workerId, text: worker.name, selected: worker.workerId === state.workerFilter });
+      })))
+    ]) : null;
     return el('div', {}, [
-      el('section', {}, [
-        el('h2', { text: 'This week' }),
-        week.length ? el('div', {}, week.map(jobCard)) : el('p', { class: 'meta', text: 'Nothing due this week.' })
-      ]),
-      el('section', {}, [
-        el('h2', { text: 'This month' }),
-        month.length ? el('div', {}, month.map(jobCard)) : el('p', { class: 'meta', text: 'Nothing due this month.' })
-      ]),
-      oneTime.length ? el('section', {}, [el('h2', { text: 'One-time jobs' }), el('div', {}, oneTime.map(jobCard))]) : null,
+      el('h2', { text: 'Today' }),
+      filter,
+      hasDue ? el('div', {}, sections.map(function (section) {
+        var cards = groups[section[0]];
+        return el('section', { class: 'today-section ' + section[0] }, [
+          el('h3', { text: section[1] }),
+          cards.length ? el('div', {}, cards.map(jobCard)) : el('p', { class: 'meta', text: section[2] })
+        ]);
+      })) : el('p', { class: 'meta', text: 'No jobs due.' }),
+      groups.unavailable.length ? el('section', { class: 'today-section' }, [
+        el('h3', { text: 'Hours unavailable' }),
+        el('div', {}, groups.unavailable.map(jobCard))
+      ]) : null,
       el('button', { class: 'secondary', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
     ]);
   }
@@ -406,13 +431,13 @@
     var bits = [el('strong', { text: job.title || 'Job' })];
     if (job.fieldLabel) bits.push(el('div', { class: 'meta', text: 'Field: ' + job.fieldLabel }));
     if (job.equipmentLabel) bits.push(el('div', { class: 'meta', text: 'Equipment: ' + job.equipmentLabel }));
-    bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: job.frequency === 'one-time' ? statusLine(job) : (job.status === 'overdue' ? 'Overdue' : 'Due') }));
+    bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: statusLine(job) }));
     if (pending) bits.push(el('div', { class: 'meta', text: pending.error || 'Waiting to sync' }));
     return el('a', { class: 'card ' + (job.status || ''), href: '#/job/' + encodeURIComponent(job.jobId) }, bits);
   }
 
   function findJob(id) {
-    var lists = (state.jobs.week || []).concat(state.jobs.month || [], state.jobs.oneTime || []);
+    var lists = (state.jobs.items || []).map(function (job) { return Today.describe(job, new Date()); });
     for (var i = 0; i < lists.length; i++) {
       if (lists[i].jobId === id) return lists[i];
     }
@@ -454,6 +479,10 @@
       pending && pending.error ? el('div', { class: 'error', text: pending.error }) : null,
       pending && !pending.error ? el('p', { text: 'Saved on this phone. Waiting to sync.' }) : null,
       el('form', { onSubmit: function (event) { onComplete(event, job, file); } }, [
+        job.frequency === 'hours' && isAdmin() ? el('label', { htmlFor: 'completion-hours', text: 'Hours at completion' }) : null,
+        job.frequency === 'hours' && isAdmin() ? el('input', { id: 'completion-hours', name: 'hoursAtCompletion',
+          type: 'number', min: '0', step: 'any', placeholder: job.engineHours,
+          required: job.engineHours == null }) : null,
         el('label', { htmlFor: 'note', text: 'Note' }),
         el('textarea', { id: 'note', name: 'note', maxlength: '2000' }),
         el('label', { class: 'tap', htmlFor: 'photo', text: 'Photo' }),
@@ -463,7 +492,7 @@
           class: 'primary',
           type: 'submit',
           text: state.busy ? 'Saving…' : 'Check off',
-          disabled: state.busy || (pending && !pending.error)
+          disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'later' || (job.status === 'unavailable' && !isAdmin()) : job.frequency !== 'one-time' && (job.status === 'week' || job.status === 'later'))
         })
       ]),
       pending && pending.error ? el('div', { class: 'row-actions' }, [
@@ -474,9 +503,12 @@
   }
 
   function statusLine(job) {
-    if (job.frequency === 'one-time') return (job.status === 'overdue' ? 'Overdue · ' : 'Due ') + job.dueDate;
-    if (job.frequency === 'monthly') return job.status === 'overdue' ? 'Overdue monthly job' : 'Due this month';
-    return job.status === 'overdue' ? 'Overdue weekly job' : 'Due this week';
+    if (job.frequency === 'hours') {
+      if (job.status === 'unavailable') return 'hours unavailable';
+      if (job.status === 'overdue') return 'Service due · ' + job.engineHours + ' hrs';
+      return 'due in ' + Number(Math.max(job.hoursRemaining, 0.01).toFixed(2)) + ' hrs';
+    }
+    return (job.status === 'overdue' ? 'Overdue · ' : 'Due ') + (job.displayDue || '');
   }
 
   function onComplete(event, job, fileInput) {
@@ -494,7 +526,8 @@
       id: newId('c_'),
       workerId: state.worker.id,
       jobId: job.jobId,
-      scheduleKey: job.frequency + ':' + (job.nextDueDate || ''),
+      scheduleKey: job.frequency === 'hours' ? 'hours:' + (job.lastDoneHours == null ? '' : job.lastDoneHours) : job.frequency + ':' + (job.nextDueDate || ''),
+      hoursAtCompletion: event.target.elements.hoursAtCompletion ? event.target.elements.hoursAtCompletion.value : undefined,
       note: String(event.target.note.value || '').slice(0, 2000),
       completedAt: new Date().toISOString(),
       photoBase64: '',
@@ -626,7 +659,7 @@
           state.token = '';
           state.worker = null;
           state.admin = null;
-          state.jobs = { week: [], month: [] };
+          state.jobs = { items: [] };
           saveSession();
           if (state.picked && state.picked.role === 'worker') signIn('');
         } else state.error = result.error || 'Could not load jobs';
@@ -634,7 +667,7 @@
         return;
       }
       state.worker = result.worker || state.worker;
-      state.jobs = { version: 14, workerId: state.worker.id, week: result.week || [], month: result.month || [], oneTime: result.oneTime || [] };
+      state.jobs = { version: 15, workerId: state.worker.id, items: result.jobs || (result.week || []).concat(result.month || [], result.oneTime || []), workers: result.workers || [] };
       return idbSet('jobs', state.jobs);
     }).then(function () { render(); }).catch(function () { updateBanner(); });
   }
@@ -669,6 +702,7 @@
       completionId: item.id,
       jobId: item.jobId,
       scheduleKey: item.scheduleKey,
+      hoursAtCompletion: item.hoursAtCompletion,
       note: item.note,
       completedAt: item.completedAt,
       photoBase64: item.photoBase64 || ''
@@ -679,7 +713,7 @@
           state.token = '';
           state.worker = null;
           state.admin = null;
-          state.jobs = { week: [], month: [] };
+          state.jobs = { items: [] };
           saveSession();
           if (state.picked && state.picked.role === 'worker') signIn('');
           render(true);
@@ -772,8 +806,8 @@
         var names = assignedIds(job).map(function (id) { return workers[id]; }).filter(Boolean);
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
-          el('div', { class: 'meta', text: job.frequency + ' · ' + (names.join(', ') || 'Unassigned') + (job.active ? '' : ' · inactive') }),
-          el('div', { class: 'meta', text: (job.frequency === 'one-time' ? 'Due ' : 'Next due ') + (job.dueDate || job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
+          el('div', { class: 'meta', text: (job.frequency === 'hours' ? 'Every ' + job.intervalHours + ' engine hours' : job.frequency) + ' · ' + (names.join(', ') || 'Unassigned') + (job.active ? '' : ' · inactive') }),
+          el('div', { class: 'meta', text: job.frequency === 'hours' ? statusLine(Today.describe(job, new Date())) : (job.frequency === 'one-time' ? 'Due ' : 'Next due ') + (job.dueDate || job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
         ]);
       })),
       el('h2', { text: 'Recent check-offs' }),
@@ -786,6 +820,16 @@
     return el('div', { class: 'list-line' }, [
       el('strong', { text: item.jobTitle || 'Job' }),
       el('small', { text: (item.workerName || '') + (item.completedAt ? ' · ' + item.completedAt : '') }),
+      item.hoursAtCompletion != null ? el('form', { onSubmit: function (event) {
+        event.preventDefault();
+        adminUpdate({ action: 'editCompletionHours', completionId: item.completionId,
+          hoursAtCompletion: event.target.elements.hours.value }, 'Completion hours saved.');
+      } }, [
+        el('label', { class: 'hours-edit', text: 'Hours at completion' }, [
+          el('input', { name: 'hours', type: 'number', min: '0', step: 'any', required: true, value: item.hoursAtCompletion })
+        ]),
+        el('button', { class: 'secondary', type: 'submit', text: 'Save hours' })
+      ]) : null,
       item.note ? el('small', { text: item.note }) : null,
       link ? el('a', { class: 'tap', href: link, target: '_blank', rel: 'noopener', text: 'Photo' }) : null
     ]);
@@ -806,19 +850,25 @@
         el('label', { htmlFor: 'title', text: 'Title' }),
         el('input', { id: 'title', name: 'title', required: 'required', maxlength: '200', value: job.title }),
         el('label', { htmlFor: 'frequency', text: 'Frequency' }),
-        el('select', { id: 'frequency', name: 'frequency', onChange: jobDueDate }, [
+        el('select', { id: 'frequency', name: 'frequency', onChange: jobTiming }, [
           el('option', { value: 'one-time', text: 'One-time', selected: job.frequency === 'one-time' }),
           el('option', { value: 'weekly', text: 'Weekly', selected: job.frequency === 'weekly' ? 'selected' : null }),
-          el('option', { value: 'monthly', text: 'Monthly', selected: job.frequency === 'monthly' ? 'selected' : null })
+          el('option', { value: 'monthly', text: 'Monthly', selected: job.frequency === 'monthly' ? 'selected' : null }),
+          el('option', { value: 'hours', text: 'Every N engine hours', selected: job.frequency === 'hours' })
         ]),
         el('div', { class: 'due-date', hidden: job.frequency !== 'one-time' }, [
           el('label', { htmlFor: 'dueDate', text: 'Due date' }),
           el('input', { id: 'dueDate', name: 'dueDate', type: 'date', value: job.dueDate, required: job.frequency === 'one-time' })
         ]),
+        el('div', { class: 'hour-interval', hidden: job.frequency !== 'hours' }, [
+          el('label', { htmlFor: 'intervalHours', text: 'Interval (engine hours)' }),
+          el('input', { id: 'intervalHours', name: 'intervalHours', type: 'number', step: 'any', min: '0',
+            value: job.intervalHours, required: job.frequency === 'hours' })
+        ]),
         el('label', { htmlFor: 'fieldTag', text: 'Field' }),
         tagSelect('fieldTag', state.admin.fields, job.fieldTag),
         el('label', { htmlFor: 'equipmentTag', text: 'Equipment' }),
-        tagSelect('equipmentTag', state.admin.equipment, job.equipmentTag),
+        tagSelect('equipmentTag', state.admin.equipment, job.equipmentTag, job.frequency === 'hours'),
         assigneePicker(job),
         el('label', { class: 'check', htmlFor: 'active' }, [
           el('input', { id: 'active', name: 'active', type: 'checkbox', checked: !!job.active }),
@@ -832,14 +882,18 @@
     ]);
   }
 
-  function jobDueDate(event) {
+  function jobTiming(event) {
     var oneTime = event.target.value === 'one-time';
     var form = event.target.form;
     form.querySelector('.due-date').hidden = !oneTime;
     form.elements.dueDate.required = oneTime;
+    var hours = event.target.value === 'hours';
+    form.querySelector('.hour-interval').hidden = !hours;
+    form.elements.intervalHours.required = hours;
+    form.elements.equipmentTag.required = hours;
   }
 
-  function tagSelect(id, rows, selected) {
+  function tagSelect(id, rows, selected, required) {
     var options = [el('option', { value: '', text: 'None' })];
     rows.forEach(function (row) {
       if (!row.key || !row.name) return;
@@ -848,7 +902,7 @@
     if (selected && !rows.some(function (row) { return row.key === selected && row.name; })) {
       options.push(el('option', { value: selected, text: 'Current tag unavailable', selected: true }));
     }
-    return el('select', { id: id, name: id }, options);
+    return el('select', { id: id, name: id, required: required }, options);
   }
 
   function assignedIds(job) {
@@ -883,6 +937,12 @@
   function saveJob(event, id) {
     event.preventDefault();
     var form = event.target;
+    if (form.frequency.value === 'hours' && !(Number(form.intervalHours.value) > 0)) {
+      form.intervalHours.setCustomValidity('Enter a positive interval');
+      form.intervalHours.reportValidity();
+      form.intervalHours.addEventListener('input', function () { form.intervalHours.setCustomValidity(''); }, { once: true });
+      return;
+    }
     api({
       action: 'saveJob',
       token: state.token,
@@ -890,6 +950,7 @@
       title: form.title.value,
       frequency: form.frequency.value,
       dueDate: form.dueDate.value,
+      intervalHours: form.intervalHours.value,
       fieldTag: form.fieldTag.value,
       equipmentTag: form.equipmentTag.value,
       assignees: new FormData(form).getAll('assignees').join(','),
@@ -1007,6 +1068,7 @@
       state.admin = null;
       state.error = '';
       state.notice = notice;
+      if (body.action === 'editCompletionHours') refreshJobs();
       if (destination) {
         state.keepNotice = true;
         location.hash = destination;
@@ -1124,6 +1186,7 @@
     });
     window.addEventListener('online', function () {
       state.online = true;
+      if (!state.worker) { state.rosterFailed = false; render(true); }
       flush();
       refreshJobs();
     });
@@ -1140,7 +1203,10 @@
     });
     setInterval(function () {
       flush();
-      if (route().name === 'home' && document.visibilityState === 'visible') refreshJobs();
+      if (route().name === 'home' && document.visibilityState === 'visible') {
+        if (state.online) refreshJobs();
+        else render();
+      }
     }, 15000);
 
     openDb().then(function (db) {
@@ -1154,8 +1220,10 @@
         state.token = session.token;
         state.worker = session.worker;
       }
-      if (jobs && (jobs.version === 13 || jobs.version === 14) && state.worker && jobs.workerId === state.worker.id) {
-        state.jobs = jobs;
+      if (jobs && [13, 14, 15].includes(jobs.version) && state.worker && jobs.workerId === state.worker.id) {
+        state.jobs = jobs.version === 15 ? jobs : Object.assign({}, jobs, {
+          items: (jobs.week || []).concat(jobs.month || [], jobs.oneTime || [])
+        });
       }
       if (Array.isArray(queue)) state.pending = queue;
     }).catch(function () {}).then(function () {

@@ -161,8 +161,8 @@ test('sign-in names keep a last initial and disambiguate collisions', () => {
   ]);
   const mixedById = {};
   mixed.forEach(function (item) { mixedById[item.workerId] = item.name; });
-  assert.equal(mixedById.w1, 'Test W.');
-  assert.equal(mixedById.w2, 'Test W. (2)');
+  assert.equal(mixedById.w1, 'Test Wi.');
+  assert.equal(mixedById.w2, 'Test Wo.');
   const same = Recurrence.pickerLabels([
     { workerId: 'b', name: 'Test Worker' },
     { workerId: 'a', name: 'Test Worker' }

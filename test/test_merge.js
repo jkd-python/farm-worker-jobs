@@ -63,7 +63,7 @@ test('owned-column writes batch contiguous rows and split gaps', () => {
 
 test('sync columns are the Deere columns only', () => {
   assert.deepEqual(Merge.FIELD_COLUMNS, ['Name', 'Archived', 'LastSyncedAt']);
-  assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model']);
+  assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model', 'EngineHours', 'EngineHoursAt']);
   assert.equal(Merge.FIELD_COLUMNS.indexOf('Notes'), -1);
   assert.equal(Merge.FIELD_COLUMNS.indexOf('DisplayName'), -1);
   assert.equal(Merge.EQUIPMENT_COLUMNS.indexOf('Notes'), -1);
@@ -347,4 +347,21 @@ test('equipment refreshes generic defaults with model, persists it, and respects
   assert.equal(plan.some(cell => cell.column === 'DisplayName'), false);
   const second = Merge.mergeDeereRows(first.rows, incoming, options);
   assert.equal(second.displayNameWrites.size, 0);
+});
+
+test('engine readings preserve zero and reject an older telemetry timestamp', () => {
+  const options = { key: Merge.EQUIPMENT_KEY, columns: Merge.EQUIPMENT_COLUMNS, now: '2026-12-02T12:00:00Z' };
+  const initial = [{ DeereEquipmentId: 'm', Name: 'Tractor' }];
+  const current = Merge.mergeDeereRows(initial, [{ deereId: 'm', name: 'Tractor',
+    engineHours: 0, engineHoursAt: '2026-12-02T11:00:00Z' }], options);
+  assert.equal(current.rows[0].EngineHours, 0);
+  const stale = Merge.mergeDeereRows(current.rows, [{ deereId: 'm', name: 'Tractor',
+    engineHours: 12, engineHoursAt: '2026-12-02T10:00:00Z' }], options);
+  assert.equal(stale.rows[0].EngineHours, 0);
+  assert.equal(stale.rows[0].EngineHoursAt, '2026-12-02T11:00:00Z');
+});
+
+test('equipment names strip attached serial suffixes without losing the Deere model', () => {
+  assert.equal(Merge.equipmentDisplayName({ name: '4930013217' }), '4930');
+  assert.equal(Merge.equipmentDisplayName({ name: 'Dickson_8R 370185393' }), 'Dickson 8R 370');
 });

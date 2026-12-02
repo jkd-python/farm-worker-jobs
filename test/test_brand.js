@@ -27,7 +27,7 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
   const allowed = ['#030303', '#000000', '#FFFFFF', '#0B391D', '#1B5E20', '#2F6B2B', '#FBC604'];
   const used = css.match(/#[0-9A-Fa-f]{6}/g).map(function (hex) { return hex.toUpperCase(); });
   used.forEach(function (hex) {
-    assert.ok(allowed.indexOf(hex) !== -1 || hex === '#9F2222', hex + ' is not an approved color');
+    assert.ok(allowed.indexOf(hex) !== -1 || ['#9F2222', '#B42318'].includes(hex), hex + ' is not an approved color');
   });
 
   const pairs = [];
@@ -38,7 +38,7 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
   const danger = css.match(/\nbutton\.danger\s*\{([^}]+)\}/)[1];
   assert.match(danger, /color:\s*#FFFFFF/);
   assert.match(danger, /background:\s*#9F2222/);
-  pairs.push(['#FFFFFF', '#9F2222']);
+  pairs.push(['#FFFFFF', '#9F2222'], ['#B42318', '#FFFFFF']);
   assert.ok(pairs.length >= 4);
   pairs.forEach(function (pair) {
     const ratio = contrast(pair[0], pair[1]);

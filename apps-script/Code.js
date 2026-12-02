@@ -12,7 +12,7 @@ function doGet(e) {
   return HtmlService.createHtmlOutput(
     '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:1.5rem;line-height:1.4">' +
     '<p><b>Farm Worker Jobs API is running.</b></p>' +
-    '<p>Open the GitHub Pages site (the docs folder), not this URL. Phones install that site. This address only stores data.</p>' +
+    '<p>Open https://jobs.dicksonfarm.workers.dev to use Farm Jobs. Phones install that site. This address only stores data.</p>' +
     '</body></html>'
   ).setTitle('Farm Worker Jobs API');
 }
@@ -34,6 +34,7 @@ function handle_(body) {
   if (action === 'login') return login_(body);
   if (action === 'clearLock') return clearLock_(body);
   if (action === 'myJobs') return myJobs_(body);
+  if (action === 'editCompletionHours') return editCompletionHours_(body);
   if (action === 'complete') return complete_(body);
   if (action === 'listJobs') return listJobs_(body);
   if (action === 'saveJob') return saveJob_(body);
@@ -159,6 +160,16 @@ function labelFrom_(rows, idKey, tag) {
   return '';
 }
 
+function meterHours_(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  var number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function machineFor_(equipment, id) {
+  return equipment.find(function (row) { return id && String(row.DeereEquipmentId) === String(id); }) || {};
+}
+
 function jobView_(row, fields, equipment, completed) {
   var nextDue = Recurrence.dateCellToDue(row.NextDueDate);
   var frequency = String(row.Frequency || '').trim().toLowerCase();
@@ -177,7 +188,14 @@ function jobView_(row, fields, equipment, completed) {
     completed: frequency === 'one-time' && completed.has(String(row.JobID)),
     notes: String(row.Notes || '')
   };
+  if (frequency === 'hours') {
+    var machine = machineFor_(equipment, row.EquipmentTag);
+    view.engineHours = meterHours_(machine.EngineHours);
+    view.intervalHours = meterHours_(row.IntervalHours);
+    view.lastDoneHours = meterHours_(row.LastDoneHours);
+  }
   if (frequency === 'weekly' || frequency === 'monthly') {
+    view.calendarDue = nextDue || Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date()));
     view.status = Recurrence.classifyJob(frequency, nextDue, new Date());
   } else {
     view.status = frequency === 'one-time' && view.dueDate
@@ -293,10 +311,18 @@ function myJobs_(body) {
   var worker = requireWorker_(body);
   if (!worker) return { ok: false, error: 'Sign in again' };
   // The worker id comes from the signed token. The body cannot pick a worker.
-  var view = Recurrence.selectWorkerJobs(allJobViews_(), worker.WorkerID, new Date());
+  var all = allJobViews_();
+  var admin = String(worker.Role).toLowerCase() === 'admin';
+  var view = Recurrence.selectWorkerJobs(all, worker.WorkerID, new Date());
+  var jobs = all.filter(function (job) {
+    return job.active && !job.completed && (admin ||
+      Recurrence.assigneeIds(job.assignees).indexOf(String(worker.WorkerID)) !== -1);
+  });
   return {
     ok: true,
     worker: publicWorker_(worker),
+    jobs: jobs,
+    workers: admin ? signInWorkers_().workers : [],
     week: view.week,
     month: view.month,
     oneTime: view.oneTime,
@@ -320,7 +346,7 @@ function saveJob_(body) {
   if (!title) return { ok: false, error: 'Title is required' };
   title = title.slice(0, 200);
   var frequency = String(body.frequency || '').trim().toLowerCase();
-  if (['one-time', 'weekly', 'monthly'].indexOf(frequency) === -1) {
+  if (['one-time', 'weekly', 'monthly', 'hours'].indexOf(frequency) === -1) {
     return { ok: false, error: 'Pick a frequency' };
   }
   var dueDate = frequency === 'one-time' ? Recurrence.validDueDate(body.dueDate) : '';
@@ -342,6 +368,11 @@ function saveJob_(body) {
     if (assignees.some(function (id) { return !workers.has(id); })) {
       return { ok: false, error: 'Pick available assignees' };
     }
+    var interval = frequency === 'hours' ? meterHours_(body.intervalHours) : '';
+    if (frequency === 'hours' && (!(interval > 0) ||
+        !machineFor_(readSheet_('Equipment').rows, equipmentTag).DeereEquipmentId)) {
+      return { ok: false, error: 'Choose a machine and enter a positive hour interval' };
+    }
     var data = readColumns_('Jobs', HEADERS.Jobs);
     if (!requestedId) {
       var id = 'j_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
@@ -353,7 +384,9 @@ function saveJob_(body) {
         EquipmentTag: equipmentTag,
         Assignees: assignees.join(','),
         Active: active,
-        NextDueDate: frequency === 'one-time' ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
+        IntervalHours: interval,
+        LastDoneHours: '',
+        NextDueDate: frequency === 'one-time' || frequency === 'hours' ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
         DueDate: dueDate,
         Notes: notes
       };
@@ -369,12 +402,15 @@ function saveJob_(body) {
     row.Title = title;
     row.Frequency = frequency;
     row.FieldTag = fieldTag;
+    var previousMachine = String(row.EquipmentTag || '');
     row.EquipmentTag = equipmentTag;
     row.Assignees = assignees.join(',');
     row.Active = active;
     row.Notes = notes;
     row.DueDate = dueDate;
-    if (frequency === 'one-time') {
+    row.IntervalHours = interval;
+    if (frequency !== 'hours' || oldFrequency !== 'hours' || previousMachine !== equipmentTag) row.LastDoneHours = '';
+    if (frequency === 'one-time' || frequency === 'hours') {
       row.NextDueDate = '';
     } else if (oldFrequency !== frequency) {
       row.NextDueDate = Recurrence.dueDateForFrequencyChange(frequency, row.NextDueDate);
@@ -607,6 +643,7 @@ function completions_(body) {
       jobTitle: String(row.JobTitle || job.Title || ''),
       workerName: String(row.WorkerName || worker.Name || ''),
       completedAt: Recurrence.formatChicagoDisplay(row.CompletedAt),
+      hoursAtCompletion: meterHours_(row.HoursAtCompletion),
       note: String(row.Note || ''),
       photoLink: String(row.PhotoLink || '')
     };
@@ -662,6 +699,10 @@ function normalizeIncoming_(raw, equipment) {
     item.principalId = String(raw.principalId == null ? '' : raw.principalId).slice(0, 80);
     item.category = String(raw.category == null ? '' : raw.category).slice(0, 80);
     item.type = String(raw.type == null ? '' : raw.type).slice(0, 80);
+    if (Object.prototype.hasOwnProperty.call(raw, 'engineHours')) {
+      item.engineHours = meterHours_(raw.engineHours);
+      item.engineHoursAt = item.engineHours === null ? '' : String(raw.engineHoursAt || '');
+    }
     item.model = String(raw.model == null ? '' : raw.model).slice(0, 80);
     item.make = String(raw.make == null ? '' : raw.make).slice(0, 80);
   }
@@ -894,20 +935,40 @@ function complete_(body) {
       if (String(data.rows[j].JobID || '') === jobId) job = data.rows[j];
     }
     if (!job) return { ok: false, error: 'Job not found' };
-    if (Recurrence.assigneeIds(job.Assignees).indexOf(String(worker.WorkerID)) === -1) {
+    var admin = String(worker.Role).toLowerCase() === 'admin';
+    if (!admin && Recurrence.assigneeIds(job.Assignees).indexOf(String(worker.WorkerID)) === -1) {
       return { ok: false, error: 'That job is not assigned to you' };
     }
     if (!Recurrence.isActiveValue(job.Active)) return { ok: false, error: 'That job is inactive' };
     var frequency = String(job.Frequency || '').trim().toLowerCase();
-    if (['one-time', 'weekly', 'monthly'].indexOf(frequency) === -1) {
+    if (['one-time', 'weekly', 'monthly', 'hours'].indexOf(frequency) === -1) {
       return { ok: false, error: 'Pick a frequency' };
     }
 
     var oneTime = frequency === 'one-time';
     if (oneTime && !Recurrence.validDueDate(job.DueDate)) return { ok: false, error: 'This job needs a due date' };
-    var period = oneTime ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, completedAt));
+    var hourJob = frequency === 'hours';
+    var baseline = meterHours_(job.LastDoneHours);
+    var hours = null;
+    if (hourJob) {
+      if (!(meterHours_(job.IntervalHours) > 0)) return { ok: false, error: 'This job needs a positive hour interval' };
+      var machine = machineFor_(readSheet_('Equipment').rows, job.EquipmentTag);
+      if (!machine.DeereEquipmentId) return { ok: false, error: 'This job needs a machine' };
+      var occurrence = 'hours:' + (baseline === null ? '' : baseline);
+      if (body.scheduleKey != null && body.scheduleKey !== '' && body.scheduleKey !== occurrence) {
+        return { ok: false, error: 'Service hours changed. Refresh My jobs before checking off again.' };
+      }
+      var reading = meterHours_(machine.EngineHours);
+      var manual = admin && body.hoursAtCompletion !== undefined && body.hoursAtCompletion !== '';
+      hours = manual ? meterHours_(body.hoursAtCompletion) : reading;
+      if (hours === null) return { ok: false, error: 'Hours unavailable. Ask an admin to enter hours.' };
+      if (!manual && hours <= (baseline || 0)) return { ok: false, error: 'No new engine hours are available' };
+      if (baseline !== null && hours <= baseline) return { ok: false, error: 'Completion hours must exceed the last service reading' };
+    }
+    var period = oneTime || hourJob ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, completedAt));
     var done = existingRows.find(function (row) {
       if (String(row.JobID) !== jobId) return false;
+      if (hourJob) return row.JobFrequency === 'hours' && meterHours_(row.ScheduledBefore) === baseline;
       if (oneTime) return row.JobFrequency === 'one-time';
       if (row.JobFrequency && row.JobFrequency !== frequency) return false;
       if (!row.CompletedAt || isNaN(Date.parse(String(row.CompletedAt)))) return false;
@@ -916,14 +977,14 @@ function complete_(body) {
     if (done) return { ok: true, duplicate: true, nextDueDate: reconcileSchedule_(job, done) };
 
     var scheduled = Recurrence.dateCellToDue(job.NextDueDate);
-    if (typeof body.scheduleKey === 'string' && body.scheduleKey !== frequency + ':' + scheduled) {
+    if (!hourJob && typeof body.scheduleKey === 'string' && body.scheduleKey !== frequency + ':' + scheduled) {
       var alreadyDone = existingRows.some(function (row) {
         return String(row.JobID) === jobId && row.JobFrequency + ':' + Recurrence.dateCellToDue(row.ScheduledBefore) === body.scheduleKey;
       });
       if (alreadyDone) return { ok: true, duplicate: true, nextDueDate: scheduled };
       return { ok: false, error: 'This job changed. Refresh My jobs.' };
     }
-    if (!oneTime && Recurrence.classifyJob(frequency, scheduled, completedAt) === 'upcoming') {
+    if (!oneTime && !hourJob && Recurrence.classifyJob(frequency, scheduled, completedAt) === 'upcoming') {
       return { ok: true, duplicate: true, nextDueDate: scheduled };
     }
 
@@ -938,7 +999,7 @@ function complete_(body) {
       if (photo) photoLink = savePhoto_(completionId, photo.bytes, photo.kind);
     }
 
-    var nextDue = oneTime ? '' : Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false).nextDueDate;
+    var nextDue = oneTime || hourJob ? '' : Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false).nextDueDate;
     var entry = {
       CompletionID: completionId,
       JobID: jobId,
@@ -948,7 +1009,8 @@ function complete_(body) {
       CompletedAt: Recurrence.formatChicago(completedAt),
       Note: note,
       PhotoLink: photoLink,
-      ScheduledBefore: Recurrence.dateCellToDue(job.NextDueDate),
+      HoursAtCompletion: hours === null ? '' : hours,
+      ScheduledBefore: hourJob ? (baseline === null ? '' : baseline) : Recurrence.dateCellToDue(job.NextDueDate),
       ScheduledAfter: nextDue,
       JobFrequency: frequency
     };
@@ -959,7 +1021,43 @@ function complete_(body) {
 }
 
 
+function editCompletionHours_(body) {
+  return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
+    var hours = meterHours_(body.hoursAtCompletion);
+    if (hours === null) return { ok: false, error: 'Enter valid engine hours' };
+    var entries = readColumns_('Completions', HEADERS.Completions).rows;
+    var entry = entries.find(function (row) { return String(row.CompletionID) === String(body.completionId); });
+    if (!entry || entry.JobFrequency !== 'hours') return { ok: false, error: 'Hours completion not found' };
+    var latest = entries.slice().reverse().find(function (row) {
+      return row.JobID === entry.JobID && row.JobFrequency === 'hours';
+    });
+    var job = readColumns_('Jobs', HEADERS.Jobs).rows.find(function (row) {
+      return row.JobID === entry.JobID && row.Frequency === 'hours';
+    });
+    if (latest === entry && job && meterHours_(job.LastDoneHours) === meterHours_(entry.HoursAtCompletion)) {
+      job.LastDoneHours = hours;
+      writeColumns_('Jobs', [job], ['LastDoneHours']);
+    }
+    entry.HoursAtCompletion = hours;
+    writeColumns_('Completions', [entry], ['HoursAtCompletion']);
+    return { ok: true };
+  });
+}
+
 function reconcileSchedule_(job, entry) {
+  if (entry.JobFrequency === 'hours') {
+    var hours = meterHours_(entry.HoursAtCompletion);
+    if (job.Frequency === 'hours' && hours !== null && meterHours_(job.LastDoneHours) === meterHours_(entry.ScheduledBefore)) {
+      var target = job._sheetRow ? job : readColumns_('Jobs', ['JobID']).rows.find(function (row) { return row.JobID === entry.JobID; });
+      if (target) {
+        target.LastDoneHours = hours;
+        writeColumns_('Jobs', [target], ['LastDoneHours']);
+      }
+    }
+    return '';
+  }
   var current = Recurrence.dateCellToDue(job.NextDueDate);
   var after = Recurrence.dateCellToDue(entry.ScheduledAfter);
   if (after && current !== after && current === Recurrence.dateCellToDue(entry.ScheduledBefore) &&

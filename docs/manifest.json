@@ -1,7 +1,7 @@
 {
   "name": "Farm Worker Jobs",
   "short_name": "Farm Jobs",
-  "description": "Weekly and monthly jobs for the Dickson Farm crew.",
+  "description": "Daily work lists and engine-hour service jobs for the Dickson Farm crew.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

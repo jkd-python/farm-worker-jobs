@@ -5,7 +5,7 @@ var Merge = (function () {
   var FIELD_KEY = 'DeereFieldId';
   var EQUIPMENT_KEY = 'DeereEquipmentId';
   var FIELD_COLUMNS = ['Name', 'Archived', 'LastSyncedAt'];
-  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model'];
+  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model', 'EngineHours', 'EngineHoursAt'];
 
   function text(value) {
     if (value == null) return '';
@@ -39,6 +39,11 @@ var Merge = (function () {
 
   function applyDeere(row, inc, columns, nowIso) {
     var values = columnValues(inc, nowIso);
+    if (Object.prototype.hasOwnProperty.call(inc, 'engineHours') &&
+        (!row.EngineHoursAt || !inc.engineHoursAt || Date.parse(inc.engineHoursAt) >= Date.parse(row.EngineHoursAt))) {
+      values.EngineHours = inc.engineHours == null ? '' : inc.engineHours;
+      values.EngineHoursAt = inc.engineHoursAt || '';
+    }
     columns.forEach(function (column) {
       if (Object.prototype.hasOwnProperty.call(values, column)) row[column] = values[column];
     });
@@ -84,6 +89,9 @@ var Merge = (function () {
       var escaped = String(identifier).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       name = name.replace(new RegExp('(^|[^a-z0-9])' + escaped + '(?=$|[^a-z0-9])', 'gi'), '$1 ');
     });
+    name = name.replace(/_/g, ' ').replace(/\b(\d{4})\d{6}\b/g, '$1')
+      .replace(/\b(\d[RM]\s+\d{3})\d{6}\b/gi, '$1')
+      .replace(/_/g, ' ');
     var stripped = stripEquipmentTokens(name);
     if (stripped === original) return original;
     return stripped
@@ -123,7 +131,7 @@ var Merge = (function () {
       name: row.Name, deereId: row[EQUIPMENT_KEY], principalId: row.PrincipalId, category: row.Category, type: row.Type, model: row.Model
     };
     var oldDefault = cleanedName(previous, EQUIPMENT_KEY);
-    return current === oldDefault || current === cleanedName(inc, EQUIPMENT_KEY) ||
+    return current !== cleanEquipmentLabel(current, []) || current === oldDefault || current === cleanedName(inc, EQUIPMENT_KEY) ||
       current === equipmentDisplayName(previous) ||
       [previous.category, previous.type, inc.category, inc.type].some(function (label) {
         return current === cleanEquipmentLabel(label, []);
