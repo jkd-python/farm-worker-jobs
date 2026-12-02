@@ -660,6 +660,8 @@ function normalizeIncoming_(raw, equipment) {
     item.principalId = String(raw.principalId == null ? '' : raw.principalId).slice(0, 80);
     item.category = String(raw.category == null ? '' : raw.category).slice(0, 80);
     item.type = String(raw.type == null ? '' : raw.type).slice(0, 80);
+    item.model = String(raw.model == null ? '' : raw.model).slice(0, 80);
+    item.make = String(raw.make == null ? '' : raw.make).slice(0, 80);
   }
   return item;
 }

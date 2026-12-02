@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const Recurrence = require('../apps-script/Recurrence');
+const Merge = require('../apps-script/Merge');
 const { HEADERS } = require('../apps-script/Setup');
 
 function fixture() {
@@ -29,7 +30,7 @@ function fixture() {
     Equipment: []
   };
   const context = vm.createContext({
-    Date: FixedDate, Recurrence, HEADERS,
+    Date: FixedDate, Recurrence, HEADERS, Merge,
     readSheet_: tab => ({ rows: tabs[tab].map(row => ({ ...row })) }),
     readColumns_: (tab, columns) => ({
       rows: tabs[tab].map((row, index) => ({
@@ -49,6 +50,7 @@ function fixture() {
   // Tokens stand in for authenticated worker IDs. Production auth is outside this fixture.
   context.requireWorker_ = body => tabs.Workers.find(worker => worker.WorkerID === body.token);
   return {
+    context,
     tabs,
     call: (action, token, body = {}) => context.handle_({ action, token, ...body }),
     nextWeek: () => { clock += 7 * 24 * 60 * 60 * 1000; }
@@ -98,4 +100,35 @@ test('permanent deletes preserve legacy history and keep surviving assignees', (
   assert.equal(history.jobTitle, 'Shared job');
   assert.equal(tabs.Completions[0].WorkerName, 'Worker A');
   assert.equal(tabs.Completions[0].JobTitle, 'Shared job');
+});
+
+
+test('equipment sync preserves model through normalization and sheet writes', () => {
+  const { tabs, context } = fixture();
+  tabs.Equipment.push({
+    DeereEquipmentId: 'machine-test', Name: '', Category: 'Combine',
+    Type: 'Combine', DisplayName: 'Combine'
+  });
+  const identifier = 'SYNTHETIC123456789';
+  context.mergeTab_('Equipment', Merge.EQUIPMENT_KEY, Merge.EQUIPMENT_COLUMNS, [{
+    deereId: 'machine-test', name: identifier, serial: identifier,
+    category: 'Combine', type: 'Combine', model: 'S780', make: 'John Deere'
+  }], '2026-12-01T18:00:00.000Z');
+  assert.equal(tabs.Equipment.length, 1);
+  assert.equal(tabs.Equipment[0].DisplayName, 'S780 Combine');
+  assert.equal(tabs.Equipment[0].Model, 'S780');
+});
+
+test('incoming equipment model and make use bounded strings and stay off fields', () => {
+  const { context } = fixture();
+  const raw = { deereId: 'machine-test', model: 'M'.repeat(81), make: 'B'.repeat(81) };
+  const equipment = context.normalizeIncoming_(raw, true);
+  assert.equal(equipment.model, 'M'.repeat(80));
+  assert.equal(equipment.make, 'B'.repeat(80));
+  const blank = context.normalizeIncoming_({ deereId: 'machine-test', model: null }, true);
+  assert.equal(blank.model, '');
+  assert.equal(blank.make, '');
+  const field = context.normalizeIncoming_(raw, false);
+  assert.equal(Object.hasOwn(field, 'model'), false);
+  assert.equal(Object.hasOwn(field, 'make'), false);
 });

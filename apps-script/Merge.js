@@ -5,7 +5,7 @@ var Merge = (function () {
   var FIELD_KEY = 'DeereFieldId';
   var EQUIPMENT_KEY = 'DeereEquipmentId';
   var FIELD_COLUMNS = ['Name', 'Archived', 'LastSyncedAt'];
-  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt'];
+  var EQUIPMENT_COLUMNS = ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Model'];
 
   function text(value) {
     if (value == null) return '';
@@ -30,6 +30,7 @@ var Merge = (function () {
       Name: inc.name == null ? '' : String(inc.name),
       PrincipalId: inc.principalId == null ? '' : String(inc.principalId),
       Category: inc.category == null ? '' : String(inc.category),
+      Model: inc.model == null ? '' : String(inc.model),
       Type: inc.type == null ? '' : String(inc.type),
       Archived: archivedCell(inc.archived),
       LastSyncedAt: nowIso
@@ -100,7 +101,14 @@ var Merge = (function () {
   function equipmentDisplayName(row) {
     var identifiers = [row.deereId, row.principalId, row.serial, row.pin, row.vin];
     var raw = text(row.name);
-    return cleanEquipmentLabel(raw, identifiers) ||
+    var model = cleanEquipmentLabel(row.model, identifiers);
+    var type = cleanEquipmentLabel(row.type, identifiers);
+    var escapedType = type.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var modelLabel = model;
+    if (model && type && !new RegExp('(^|[^a-z0-9])' + escapedType + '(?=$|[^a-z0-9])', 'i').test(model)) {
+      modelLabel += ' ' + type;
+    }
+    return cleanEquipmentLabel(raw, identifiers) || modelLabel ||
       cleanEquipmentLabel(row.category, identifiers) ||
       cleanEquipmentLabel(row.type, identifiers) ||
       // A name made entirely of identifiers still needs a safe label.
@@ -110,13 +118,16 @@ var Merge = (function () {
   function needsEquipmentName(row, inc) {
     if (/^y$/i.test(text(row.DisplayNameEdited))) return false;
     var current = text(row.DisplayName);
-    if (!current || current === 'Unnamed equipment') return true;
+    if (!current || current === 'Unnamed equipment' || current === 'Equipment') return true;
     var previous = {
-      name: row.Name, deereId: row[EQUIPMENT_KEY], principalId: row.PrincipalId, category: row.Category, type: row.Type
+      name: row.Name, deereId: row[EQUIPMENT_KEY], principalId: row.PrincipalId, category: row.Category, type: row.Type, model: row.Model
     };
     var oldDefault = cleanedName(previous, EQUIPMENT_KEY);
     return current === oldDefault || current === cleanedName(inc, EQUIPMENT_KEY) ||
-      current === equipmentDisplayName(previous);
+      current === equipmentDisplayName(previous) ||
+      [previous.category, previous.type, inc.category, inc.type].some(function (label) {
+        return current === cleanEquipmentLabel(label, []);
+      });
   }
 
   function mergeDeereRows(existing, incoming, options) {
