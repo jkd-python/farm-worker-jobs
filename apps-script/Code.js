@@ -542,7 +542,9 @@ function preserveCompletionNames_(jobs, workers) {
 }
 
 function listItems_(tab, key) {
-  return readColumns_(tab, [key, 'Name', 'DisplayName']).rows.map(function (row) {
+  return readColumns_(tab, [key, 'Name', 'DisplayName', 'Archived']).rows.filter(function (row) {
+    return !/^(true|y)$/i.test(String(row.Archived).trim());
+  }).map(function (row) {
     return { key: String(row[key] || ''), name: String(row.DisplayName || ''), row: row._sheetRow };
   });
 }
