@@ -1,0 +1,244 @@
+:root {
+  color-scheme: light;
+  --page: #FFFFFF;
+  --ink: #030303;
+  --header: #0B391D;
+  --header-ink: #FFFFFF;
+  --button: #2F6B2B;
+  --button-ink: #FFFFFF;
+  --button-pressed: #0B391D;
+  --accent: #FBC604;
+  --line: #2F6B2B;
+}
+
+/* Text pairs, all WCAG 2.1 AA (4.5:1 or better):
+   #FFFFFF on #0B391D
+   #FFFFFF on #2F6B2B
+   #030303 on #FFFFFF
+   #2F6B2B on #FFFFFF
+   #FBC604 is an accent only (rules and edges), never text on white.
+*/
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: Barlow, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  color: inherit;
+}
+
+a { color: var(--button); font-weight: 600; }
+
+.app {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0 0 calc(2rem + env(safe-area-inset-bottom));
+}
+
+.app > :not(header) { margin-left: 1rem; margin-right: 1rem; }
+.app > header + * { margin-top: 1rem; }
+
+header {
+  background: var(--header);
+  color: var(--header-ink);
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  box-sizing: border-box;
+  padding: 0;
+  border-bottom: 4px solid var(--accent);
+}
+
+.header-inner {
+  max-width: 40rem;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 6px 1rem 8px;
+}
+
+.logo {
+  display: block;
+  height: 72px;
+  width: auto;
+  margin: 0 0 8px;
+}
+
+header p { margin: 0; color: var(--header-ink); font-weight: 500; }
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0;
+}
+
+nav a, nav button, .text-button, a.tap {
+  background: none;
+  border: 0;
+  margin: 0;
+  color: var(--button);
+  text-decoration: none;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.4;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.75rem;
+}
+
+header nav a, header nav button, header .text-button { color: var(--header-ink); }
+
+label.tap {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 1.0625rem;
+  min-width: 48px;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+}
+
+button.primary, button.secondary, nav a, nav button, .text-button, .card, .check, input, select, textarea {
+  min-height: 48px;
+}
+
+.banner, .notice, .error {
+  border-radius: 12px;
+  padding: 0.75rem 0.9rem;
+  margin-top: 0.4rem;
+  margin-bottom: 0.9rem;
+  color: var(--ink);
+  background: var(--page);
+}
+
+.banner { border: 2px solid var(--header); }
+.notice { border: 2px solid var(--button); }
+.error { border: 2px solid var(--header); }
+
+section { margin: 0 0 1.3rem; }
+
+h2 {
+  font-family: "Barlow Condensed", "Arial Narrow", "Helvetica Neue Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 1.15;
+  margin: 0 0 0.55rem;
+}
+
+.card {
+  display: block;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--header);
+  border-radius: 14px;
+  padding: 0.9rem 1rem;
+  margin: 0 0 0.6rem;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.card.due { border-left-color: var(--accent); }
+.card.overdue { border-left-color: var(--header); }
+
+.card strong {
+  display: block;
+  font-family: "Barlow Condensed", "Arial Narrow", "Helvetica Neue Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 1.35rem;
+  line-height: 1.15;
+}
+
+.meta { color: var(--ink); margin-top: 0.2rem; font-weight: 400; }
+
+.tag {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-weight: 600;
+}
+
+label { display: block; font-weight: 600; margin: 0.85rem 0 0.3rem; }
+
+input, select, textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--page);
+  border-radius: 12px;
+  padding: 0.75rem 0.8rem;
+  font-size: 1.125rem;
+}
+
+textarea { min-height: 6rem; resize: vertical; }
+
+button.primary, button.secondary {
+  display: block;
+  width: 100%;
+  margin-top: 0.9rem;
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+button.primary {
+  background: var(--button);
+  color: var(--button-ink);
+  border: 0;
+}
+
+button.primary:hover, button.primary:active {
+  background: var(--button-pressed);
+  color: var(--button-ink);
+}
+
+button.secondary {
+  background: var(--page);
+  color: var(--ink);
+  border: 2px solid var(--header);
+}
+
+button:disabled { opacity: 0.6; }
+
+img.preview {
+  display: block;
+  width: 100%;
+  max-height: 16rem;
+  object-fit: contain;
+  margin-top: 0.6rem;
+  border-radius: 12px;
+  background: var(--page);
+}
+
+img.preview[hidden] { display: none; }
+
+.row-actions { display: flex; gap: 0.8rem; margin-top: 0.45rem; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.9rem;
+  font-weight: 600;
+}
+
+.check input {
+  width: 1.5rem;
+  height: 1.5rem;
+  min-height: 0;
+}
+
+.list-line {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.list-line small { display: block; color: var(--ink); font-weight: 400; }

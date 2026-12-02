@@ -1,0 +1,6 @@
+.clasprc.json
+sync.log
+__pycache__/
+*.pyc
+tokens.json
+*.token.json
