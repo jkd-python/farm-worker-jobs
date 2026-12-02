@@ -15,9 +15,11 @@ and never writes them to the sheet. See the README for config keys and cron.
 """
 
 import argparse
+import fcntl
 import os
 import sys
 import time
+from datetime import datetime
 
 import deere_client
 from deere_client import (
@@ -40,8 +42,39 @@ from deere_client import (
 )
 
 
+def format_log(message, now=None):
+    moment = now or datetime.now().astimezone()
+    return '%s %s' % (moment.strftime('%Y-%m-%d %H:%M:%S'), message)
+
+
 def log(message):
-    print(message, file=sys.stderr, flush=True)
+    print(format_log(message), file=sys.stderr, flush=True)
+
+
+class RunLock(object):
+    def __init__(self, path):
+        self.path = path
+        self.handle = None
+
+    def acquire(self):
+        folder = os.path.dirname(self.path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        self.handle = open(self.path, 'a+')
+        try:
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            self.handle.close()
+            self.handle = None
+            return False
+
+    def release(self):
+        if not self.handle:
+            return
+        fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+        self.handle.close()
+        self.handle = None
 
 
 def parse_args(argv):
@@ -118,6 +151,17 @@ def run_sync(args):
 def main(argv=None):
     args = parse_args(argv)
     require_endpoint(args)
+    lock = RunLock(os.environ.get('FARM_JOBS_LOCK', '/tmp/farm-worker-jobs-sync.lock'))
+    if not lock.acquire():
+        log('sync already running; skipping')
+        return 0
+    try:
+        return run_main(args)
+    finally:
+        lock.release()
+
+
+def run_main(args):
     if args.poll:
         interval = max(int(args.interval or 60), 30)
         while True:

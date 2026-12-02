@@ -72,7 +72,10 @@ test('manifest, theme color, and precached icons are the Dickson Farm set', () =
   assert.equal(icons['any 192x192'], 'icons/icon-192.png');
   assert.equal(icons['any 512x512'], 'icons/icon-512.png');
   assert.equal(icons['maskable 512x512'], 'icons/icon-maskable-512.png');
-  assert.match(sw, /farm-jobs-v2/);
+  assert.match(sw, /farm-jobs-v3/);
+  assert.match(css, /width:\s*100vw/);
+  assert.match(css, /img\.preview\[hidden\]\s*\{\s*display:\s*none/);
+  assert.match(css, /font-size:\s*1\.0625rem/);
   ['./logo.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png'].forEach(function (file) {
     assert.ok(sw.indexOf(file) !== -1, file);
     assert.ok(fs.existsSync(path.join(root, 'docs', file)));

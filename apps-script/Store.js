@@ -36,6 +36,59 @@ function cellValue_(value) {
   return text;
 }
 
+function headerIndex_(sh) {
+  var width = Math.max(sh.getLastColumn(), 1);
+  var headers = sh.getRange(1, 1, 1, width).getValues()[0].map(function (cell) {
+    return String(cell || '').trim();
+  });
+  var index = {};
+  headers.forEach(function (name, i) {
+    if (name && index[name] == null) index[name] = i + 1;
+  });
+  return index;
+}
+
+function readColumns_(name, columns) {
+  var sh = sheet_(name);
+  var index = headerIndex_(sh);
+  columns.forEach(function (col) {
+    if (!index[col]) throw new Error('Missing column ' + col + ' on ' + name);
+  });
+  var lastRow = sh.getLastRow();
+  var rows = [];
+  if (lastRow < 2) return { rows: rows };
+  var cols = {};
+  columns.forEach(function (col) {
+    cols[col] = sh.getRange(2, index[col], lastRow - 1, 1).getValues();
+  });
+  for (var r = 0; r < lastRow - 1; r++) {
+    var row = { _sheetRow: r + 2 };
+    var empty = true;
+    columns.forEach(function (col) {
+      var value = cols[col][r][0];
+      row[col] = value;
+      if (value !== '' && value != null) empty = false;
+    });
+    if (!empty) rows.push(row);
+  }
+  return { rows: rows };
+}
+
+// Writes named columns only. Other columns, blank headers, and formulas stay.
+function writeColumns_(name, rows, columns) {
+  var sh = sheet_(name);
+  var index = headerIndex_(sh);
+  var nextRow = Math.max(sh.getLastRow(), 1) + 1;
+  (rows || []).forEach(function (row) {
+    var sheetRow = row._sheetRow || nextRow++;
+    columns.forEach(function (col) {
+      if (!index[col]) return;
+      if (!Object.prototype.hasOwnProperty.call(row, col)) return;
+      sh.getRange(sheetRow, index[col]).setValue(cellValue_(row[col]));
+    });
+  });
+}
+
 function writeSheet_(name, rows) {
   var sh = sheet_(name);
   var width = Math.max(sh.getLastColumn(), 1);
@@ -98,10 +151,10 @@ function ensurePhotosFolder_() {
   return folder;
 }
 
-function savePhoto_(completionId, bytes) {
+function savePhoto_(completionId, bytes, kind) {
   var folder = ensurePhotosFolder_();
   var safe = String(completionId || '').replace(/[^A-Za-z0-9_-]/g, '');
-  var blob = Utilities.newBlob(bytes, 'image/jpeg', (safe || 'photo') + '.jpg');
+  var blob = Utilities.newBlob(bytes, kind.mime, (safe || 'photo') + '.' + kind.ext);
   var file = folder.createFile(blob);
   try {
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);

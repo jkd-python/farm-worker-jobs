@@ -179,6 +179,41 @@ var Recurrence = (function () {
     return text === 'true' || text === 'yes' || text === 'y' || text === '1';
   }
 
+  function formatChicago(value) {
+    if (value == null || value === '') return '';
+    var date = isDate(value) ? new Date(value.getTime()) : null;
+    if (!date) {
+      var parsed = Date.parse(String(value));
+      if (isNaN(parsed)) return String(value);
+      date = new Date(parsed);
+    }
+    var parts = chicagoParts(date);
+    var total = Math.round(tzOffsetMs(date) / 60000);
+    var sign = total >= 0 ? '+' : '-';
+    var abs = Math.abs(total);
+    return parts.year + '-' + pad(parts.month) + '-' + pad(parts.day) +
+      'T' + pad(parts.hour) + ':' + pad(parts.minute) + ':' + pad(parts.second) +
+      sign + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+  }
+
+  // A repeat of the same completion must not move NextDueDate.
+  function applyCompletion(frequency, completedAt, currentNextDue, isDuplicate) {
+    var current = dateCellToDue(currentNextDue);
+    if (isDuplicate) return { nextDueDate: current, changed: false };
+    return { nextDueDate: nextDueAfterCompletion(frequency, completedAt, currentNextDue), changed: true };
+  }
+
+  // Switching weekly <-> monthly lands on the new period boundary, moving
+  // forward when the current date is not already that boundary.
+  function dueDateForFrequencyChange(newFrequency, currentNextDue) {
+    var freq = normalizeFrequency(newFrequency);
+    var due = dateCellToDue(currentNextDue);
+    if (!due) return formatYMD(periodStart(freq, new Date()));
+    var start = periodStart(freq, due);
+    if (formatYMD(start) === due) return due;
+    return formatYMD(nextPeriodStart(freq, start));
+  }
+
   function selectWorkerJobs(jobs, workerId, now) {
     var week = [];
     var month = [];
@@ -219,6 +254,9 @@ var Recurrence = (function () {
     periodStart: periodStart,
     classifyJob: classifyJob,
     nextDueAfterCompletion: nextDueAfterCompletion,
+    applyCompletion: applyCompletion,
+    dueDateForFrequencyChange: dueDateForFrequencyChange,
+    formatChicago: formatChicago,
     isActiveValue: isActiveValue,
     selectWorkerJobs: selectWorkerJobs
   };

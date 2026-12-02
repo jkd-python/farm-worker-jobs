@@ -129,6 +129,28 @@ test('a blank NextDueDate is due now and one completion schedules the following 
   assert.equal(Recurrence.nextDueAfterCompletion('weekly', when, ''), '2026-12-07');
 });
 
+test('a retried completion does not advance the due date again', () => {
+  const completed = Recurrence.atChicago(2026, 11, 18, 10, 0, 0);
+  const first = Recurrence.applyCompletion('weekly', completed, '2026-11-16', false);
+  assert.equal(first.nextDueDate, '2026-11-23');
+  assert.equal(first.changed, true);
+  const again = Recurrence.applyCompletion('weekly', completed, first.nextDueDate, true);
+  assert.equal(again.nextDueDate, '2026-11-23');
+  assert.equal(again.changed, false);
+});
+
+test('changing frequency recomputes the due date onto the new boundary', () => {
+  assert.equal(Recurrence.dueDateForFrequencyChange('monthly', '2026-11-30'), '2026-12-01');
+  assert.equal(Recurrence.dueDateForFrequencyChange('weekly', '2026-12-01'), '2026-12-07');
+  assert.equal(Recurrence.dueDateForFrequencyChange('weekly', '2026-12-07'), '2026-12-07');
+});
+
+test('check-off and sync times format in America/Chicago', () => {
+  assert.equal(Recurrence.formatChicago('2026-12-02T00:30:00.000Z'), '2026-12-01T18:30:00-06:00');
+  assert.equal(Recurrence.formatChicago('2026-07-15T17:00:00.000Z'), '2026-07-15T12:00:00-05:00');
+  assert.equal(Recurrence.formatChicago(''), '');
+});
+
 test('the signed-in worker sees only their own due and overdue jobs', () => {
   const now = Recurrence.atChicago(2026, 12, 2, 12, 0, 0);
   const jobs = [

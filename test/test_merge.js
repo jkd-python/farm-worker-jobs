@@ -19,6 +19,28 @@ function fieldRow(extra) {
   }, extra);
 }
 
+test('a sync write plan names only Deere columns', () => {
+  const merged = Merge.mergeDeereRows([
+    {
+      _sheetRow: 2,
+      DeereFieldId: 'field-1',
+      Name: 'Plot',
+      Archived: 'FALSE',
+      LastSyncedAt: '',
+      Notes: '=HYPERLINK("https://example.test")',
+      DisplayName: 'the plot',
+      '': 'blank header'
+    }
+  ], [
+    { deereId: 'field-1', name: 'Plot', archived: false }
+  ], fieldOptions);
+  const plan = Merge.writePlan(merged.rows, Merge.FIELD_KEY, Merge.FIELD_COLUMNS);
+  const columns = plan.map(function (cell) { return cell.column; });
+  assert.deepEqual(columns, ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt']);
+  assert.equal(plan.some(function (cell) { return cell.column === 'Notes' || cell.column === 'DisplayName' || cell.column === ''; }), false);
+  assert.equal(plan[0].sheetRow, 2);
+});
+
 test('sync columns are the Deere columns only', () => {
   assert.deepEqual(Merge.FIELD_COLUMNS, ['Name', 'Archived', 'LastSyncedAt']);
   assert.deepEqual(Merge.EQUIPMENT_COLUMNS, ['PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt']);

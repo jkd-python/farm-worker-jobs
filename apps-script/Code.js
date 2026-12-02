@@ -184,19 +184,47 @@ function allJobViews_() {
   }).filter(function (job) { return job.jobId; });
 }
 
+function readPinState_() {
+  var raw = CacheService.getScriptCache().get('PIN_LOCK');
+  if (!raw) return PinLock.fresh();
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    return PinLock.fresh();
+  }
+}
+
+function writePinState_(state) {
+  CacheService.getScriptCache().put('PIN_LOCK', JSON.stringify(state), 900);
+}
+
 function login_(body) {
   var pin = pinString_(body.pin);
-  if (!/^\d{4,8}$/.test(pin)) return { ok: false, error: 'Wrong PIN' };
-  var matches = [];
+  var now = Date.now();
+  var state = readPinState_();
+  var gate = PinLock.check(state, now, pin, '');
+  if (!gate.ok) return { ok: false, error: gate.error };
+  var active = [];
+  var owner = null;
   readSheet_('Workers').rows.forEach(function (row) {
-    if (!Recurrence.isActiveValue(row.Active)) return;
-    if (pinString_(row.PIN) === pin) matches.push(row);
+    if (pinString_(row.PIN) !== pin) return;
+    if (!owner) owner = row;
+    if (Recurrence.isActiveValue(row.Active)) active.push(row);
   });
-  if (matches.length > 1) {
-    return { ok: false, error: 'That PIN matches more than one active worker. Fix it on the Workers tab.' };
+  var workerId = owner ? String(owner.WorkerID) : '';
+  if (workerId) {
+    var owned = PinLock.check(state, now, pin, workerId);
+    if (!owned.ok) return { ok: false, error: owned.error };
   }
-  if (matches.length !== 1) return { ok: false, error: 'Wrong PIN' };
-  return { ok: true, token: signToken_(matches[0]), worker: publicWorker_(matches[0]) };
+  if (!/^\d{4,8}$/.test(pin) || active.length !== 1) {
+    writePinState_(PinLock.fail(state, now, pin, workerId));
+    if (active.length > 1) {
+      return { ok: false, error: 'That PIN matches more than one active worker. Fix it on the Workers tab.' };
+    }
+    return { ok: false, error: 'Wrong PIN' };
+  }
+  writePinState_(PinLock.succeed(state, workerId));
+  return { ok: true, token: signToken_(active[0]), worker: publicWorker_(active[0]) };
 }
 
 function myJobs_(body) {
@@ -265,6 +293,7 @@ function saveJob_(body) {
       if (String(data.rows[i].JobID || '') === requestedId) row = data.rows[i];
     }
     if (!row) return { ok: false, error: 'Job not found' };
+    var oldFrequency = String(row.Frequency || '').trim().toLowerCase();
     row.Title = title;
     row.Frequency = frequency;
     row.FieldTag = fieldTag;
@@ -272,8 +301,12 @@ function saveJob_(body) {
     row.Assignee = assignee;
     row.Active = active;
     row.Notes = notes;
-    var due = Recurrence.dateCellToDue(row.NextDueDate);
-    row.NextDueDate = due || Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date()));
+    if (oldFrequency !== frequency) {
+      row.NextDueDate = Recurrence.dueDateForFrequencyChange(frequency, row.NextDueDate);
+    } else {
+      var due = Recurrence.dateCellToDue(row.NextDueDate);
+      row.NextDueDate = due || Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date()));
+    }
     writeSheet_('Jobs', stampJobDates_(data.rows));
     return { ok: true, jobId: requestedId };
   });
@@ -286,7 +319,6 @@ function listWorkers_(body) {
     return {
       workerId: String(row.WorkerID || ''),
       name: String(row.Name || ''),
-      pin: pinString_(row.PIN),
       role: String(row.Role || '').toLowerCase(),
       active: Recurrence.isActiveValue(row.Active)
     };
@@ -300,18 +332,19 @@ function saveWorker_(body) {
   var name = String(body.name || '').trim();
   if (!name) return { ok: false, error: 'Name is required' };
   name = name.slice(0, 80);
+  var requestedId = String(body.workerId || '').trim();
   var pin = pinString_(body.pin);
-  if (!/^\d{4,8}$/.test(pin)) return { ok: false, error: 'PIN must be 4 to 8 digits' };
+  var keepPin = !!(requestedId && !pin);
+  if (!keepPin && !/^\d{4,8}$/.test(pin)) return { ok: false, error: 'PIN must be 4 to 8 digits' };
   var role = String(body.role || '').trim().toLowerCase();
   if (role !== 'admin' && role !== 'worker') return { ok: false, error: 'Role must be admin or worker' };
   var active = activeCell_(body.active);
-  var requestedId = String(body.workerId || '').trim();
 
   return withLock_(function () {
     var rows = readSheet_('Workers').rows;
     for (var i = 0; i < rows.length; i++) {
       var otherId = String(rows[i].WorkerID || '');
-      if (requestedId && otherId === requestedId) continue;
+      if (keepPin || (requestedId && otherId === requestedId)) continue;
       if (active === 'TRUE' && Recurrence.isActiveValue(rows[i].Active) && pinString_(rows[i].PIN) === pin) {
         return { ok: false, error: 'That PIN is already used by an active worker' };
       }
@@ -338,7 +371,7 @@ function saveWorker_(body) {
     }
     if (!row) return { ok: false, error: 'Worker not found' };
     row.Name = name;
-    row.PIN = pin;
+    if (!keepPin) row.PIN = pin;
     row.Role = role;
     row.Active = active;
     writeSheet_('Workers', rows);
@@ -352,7 +385,7 @@ function mapField_(row) {
     name: String(row.Name || ''),
     displayName: String(row.DisplayName || ''),
     archived: String(row.Archived || ''),
-    lastSyncedAt: String(row.LastSyncedAt || ''),
+    lastSyncedAt: Recurrence.formatChicago(row.LastSyncedAt),
     notes: String(row.Notes || '')
   };
 }
@@ -365,7 +398,7 @@ function mapEquipment_(row) {
     category: String(row.Category || ''),
     type: String(row.Type || ''),
     archived: String(row.Archived || ''),
-    lastSyncedAt: String(row.LastSyncedAt || ''),
+    lastSyncedAt: Recurrence.formatChicago(row.LastSyncedAt),
     notes: String(row.Notes || ''),
     displayName: String(row.DisplayName || '')
   };
@@ -375,7 +408,7 @@ function syncSnapshot_() {
   var row = readSettings_();
   return {
     syncRequested: syncRequested_(row.SyncRequested),
-    lastDeereSyncAt: String(row.LastDeereSyncAt || ''),
+    lastDeereSyncAt: Recurrence.formatChicago(row.LastDeereSyncAt),
     lastDeereSyncStatus: String(row.LastDeereSyncStatus || ''),
     lastDeereSyncCounts: String(row.LastDeereSyncCounts || '')
   };
@@ -407,7 +440,7 @@ function completions_(body) {
       jobId: String(row.JobID || ''),
       jobTitle: String(job.Title || ''),
       workerName: String(worker.Name || ''),
-      completedAt: cellValue_(row.CompletedAt),
+      completedAt: Recurrence.formatChicago(row.CompletedAt),
       note: String(row.Note || ''),
       photoLink: String(row.PhotoLink || '')
     };
@@ -471,12 +504,14 @@ function mergeTab_(tab, key, columns, incoming, nowIso) {
     var item = normalizeIncoming_(raw, equipment);
     if (item) normalized.push(item);
   });
-  var merged = Merge.mergeDeereRows(readSheet_(tab).rows, normalized, {
+  var needed = [key].concat(columns);
+  var existing = readColumns_(tab, needed).rows;
+  var merged = Merge.mergeDeereRows(existing, normalized, {
     key: key,
     columns: columns,
     now: nowIso
   });
-  writeSheet_(tab, merged.rows);
+  writeColumns_(tab, merged.rows, [key].concat(columns));
   return { inserted: merged.inserted, updated: merged.updated, missing: merged.missing };
 }
 
@@ -486,13 +521,13 @@ function syncUpsert_(body) {
     return { ok: false, error: 'fields and equipment must be lists' };
   }
   return withLock_(function () {
-    var fieldRows = readSheet_('Fields').rows;
-    var equipmentRows = readSheet_('Equipment').rows;
+    var fieldRows = readColumns_('Fields', [Merge.FIELD_KEY]).rows;
+    var equipmentRows = readColumns_('Equipment', [Merge.EQUIPMENT_KEY]).rows;
     if (Merge.emptyListWouldWipe(fieldRows, Merge.FIELD_KEY, body.fields) ||
         Merge.emptyListWouldWipe(equipmentRows, Merge.EQUIPMENT_KEY, body.equipment)) {
       return { ok: false, error: 'Refusing an empty Deere list while the sheet already has Deere ids' };
     }
-    var nowIso = new Date().toISOString();
+    var nowIso = Recurrence.formatChicago(new Date());
     var fields = mergeTab_('Fields', Merge.FIELD_KEY, Merge.FIELD_COLUMNS, body.fields, nowIso);
     var equipment = mergeTab_('Equipment', Merge.EQUIPMENT_KEY, Merge.EQUIPMENT_COLUMNS, body.equipment, nowIso);
     var counts = 'fields inserted=' + fields.inserted + ' updated=' + fields.updated + ' missing=' + fields.missing +
@@ -514,7 +549,7 @@ function syncReport_(body) {
   return withLock_(function () {
     updateSettings_({
       SyncRequested: '',
-      LastDeereSyncAt: new Date().toISOString(),
+      LastDeereSyncAt: Recurrence.formatChicago(new Date()),
       LastDeereSyncStatus: status
     });
     return { ok: true };
@@ -534,7 +569,9 @@ function decodePhoto_(raw) {
     throw new Error('Could not read the photo');
   }
   if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Photo is larger than 3 MB');
-  return bytes;
+  var kind = Photos.imageKind(bytes);
+  if (!kind) throw new Error('Photo must be an image');
+  return { bytes: bytes, kind: kind };
 }
 
 function stampJobDates_(rows) {
@@ -570,13 +607,19 @@ function complete_(body) {
     var existingRows = readSheet_('Completions').rows;
     for (var i = 0; i < existingRows.length; i++) {
       if (String(existingRows[i].CompletionID || '') !== completionId) continue;
-      var healed = healJobDue_(jobId, worker, existingRows[i].CompletedAt);
+      var existingJob = findJob_(jobId);
+      var repeat = Recurrence.applyCompletion(
+        existingJob ? existingJob.Frequency : 'weekly',
+        existingRows[i].CompletedAt,
+        existingJob ? existingJob.NextDueDate : '',
+        true
+      );
       return {
         ok: true,
         duplicate: true,
         completionId: completionId,
         photoLink: String(existingRows[i].PhotoLink || ''),
-        nextDueDate: healed
+        nextDueDate: repeat.nextDueDate
       };
     }
 
@@ -597,21 +640,22 @@ function complete_(body) {
 
     var photoLink = '';
     if (body.photoBase64) {
-      var bytes;
+      var photo;
       try {
-        bytes = decodePhoto_(body.photoBase64);
+        photo = decodePhoto_(body.photoBase64);
       } catch (err) {
         return { ok: false, error: err && err.message ? err.message : 'Could not read the photo' };
       }
-      if (bytes) photoLink = savePhoto_(completionId, bytes);
+      if (photo) photoLink = savePhoto_(completionId, photo.bytes, photo.kind);
     }
 
-    var nextDue = Recurrence.nextDueAfterCompletion(frequency, completedAt, job.NextDueDate);
+    var outcome = Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false);
+    var nextDue = outcome.nextDueDate;
     existingRows.push({
       CompletionID: completionId,
       JobID: jobId,
       WorkerID: String(worker.WorkerID),
-      CompletedAt: completedAt.toISOString(),
+      CompletedAt: Recurrence.formatChicago(completedAt),
       Note: note,
       PhotoLink: photoLink
     });
@@ -622,17 +666,3 @@ function complete_(body) {
   });
 }
 
-function healJobDue_(jobId, worker, completedAtRaw) {
-  var data = readSheet_('Jobs');
-  var job = null;
-  for (var i = 0; i < data.rows.length; i++) {
-    if (String(data.rows[i].JobID || '') === String(jobId)) job = data.rows[i];
-  }
-  if (!job || String(job.Assignee || '') !== String(worker.WorkerID)) return '';
-  var frequency = String(job.Frequency || '').trim().toLowerCase();
-  if (frequency !== 'weekly' && frequency !== 'monthly') return Recurrence.dateCellToDue(job.NextDueDate);
-  var nextDue = Recurrence.nextDueAfterCompletion(frequency, parseCompletedAt_(completedAtRaw), job.NextDueDate);
-  job.NextDueDate = nextDue;
-  writeSheet_('Jobs', stampJobDates_(data.rows));
-  return nextDue;
-}

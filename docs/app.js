@@ -334,21 +334,24 @@
       return el('section', {}, [
         el('h2', { text: 'Job' }),
         el('p', { text: 'That job is not on this phone. Open My jobs once while you have a signal.' }),
-        el('a', { href: '#/', text: 'Back to my jobs' })
+        el('a', { class: 'tap', href: '#/', text: 'Back to my jobs' })
       ]);
     }
     var pending = pendingFor(job.jobId);
-    var preview = el('img', { class: 'preview', alt: 'Photo preview', hidden: true });
+    var preview = el('img', { class: 'preview', alt: '', hidden: true });
     var file = el('input', { id: 'photo', name: 'photo', type: 'file', accept: 'image/*' });
     file.addEventListener('change', function () {
       var picked = file.files && file.files[0];
       if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
       if (!picked) {
         preview.hidden = true;
+        preview.removeAttribute('src');
+        preview.alt = '';
         return;
       }
       state.previewUrl = URL.createObjectURL(picked);
       preview.src = state.previewUrl;
+      preview.alt = 'Photo preview';
       preview.hidden = false;
     });
     return el('section', {}, [
@@ -362,7 +365,7 @@
       el('form', { onSubmit: function (event) { onComplete(event, job, file); } }, [
         el('label', { htmlFor: 'note', text: 'Note' }),
         el('textarea', { id: 'note', name: 'note', maxlength: '2000' }),
-        el('label', { htmlFor: 'photo', text: 'Photo' }),
+        el('label', { class: 'tap', htmlFor: 'photo', text: 'Photo' }),
         file,
         preview,
         el('button', {
@@ -404,7 +407,9 @@
       photoBase64: '',
       error: ''
     };
-    var ready = picked ? resizePhoto(picked).then(blobToBase64) : Promise.resolve('');
+    var ready = picked ? assertImage(picked).then(function () {
+      return resizePhoto(picked).then(blobToBase64);
+    }) : Promise.resolve('');
     ready.then(function (photo) {
       if (photo && Math.floor(photo.length * 3 / 4) > MAX_PHOTO) {
         throw new Error('Photo is still over 3 MB. Try another one.');
@@ -423,6 +428,33 @@
       state.busy = false;
       state.error = err.message || 'Could not save that check-off';
       render(true);
+    });
+  }
+
+  function imageMagic(bytes) {
+    if (!bytes || bytes.length < 3) return false;
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return true;
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return true;
+    return false;
+  }
+
+  function assertImage(file) {
+    return new Promise(function (resolve, reject) {
+      var type = String(file.type || '');
+      if (type && type.indexOf('image/') !== 0) {
+        reject(new Error('Choose an image file.'));
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        if (!imageMagic(new Uint8Array(reader.result))) reject(new Error('Choose an image file.'));
+        else resolve();
+      };
+      reader.onerror = function () { reject(new Error('Choose an image file.')); };
+      reader.readAsArrayBuffer(file.slice(0, 16));
     });
   }
 
@@ -627,7 +659,7 @@
     state.admin.workers.forEach(function (worker) { workers[worker.workerId] = worker.name; });
     return el('section', {}, [
       el('h2', { text: 'Jobs' }),
-      el('a', { href: '#/admin/job/new', text: 'Add a job' }),
+      el('a', { class: 'tap', href: '#/admin/job/new', text: 'Add a job' }),
       el('div', {}, state.admin.jobs.map(function (job) {
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
@@ -646,7 +678,7 @@
       el('strong', { text: item.jobTitle || item.jobId }),
       el('small', { text: (item.workerName || '') + (item.completedAt ? ' · ' + item.completedAt : '') }),
       item.note ? el('small', { text: item.note }) : null,
-      link ? el('a', { href: link, target: '_blank', rel: 'noopener', text: 'Photo' }) : null
+      link ? el('a', { class: 'tap', href: link, target: '_blank', rel: 'noopener', text: 'Photo' }) : null
     ]);
   }
 
@@ -738,11 +770,11 @@
     if (hold) return el('section', {}, [hold]);
     return el('section', {}, [
       el('h2', { text: 'People' }),
-      el('a', { href: '#/admin/person/new', text: 'Add a person' }),
+      el('a', { class: 'tap', href: '#/admin/person/new', text: 'Add a person' }),
       el('div', {}, state.admin.workers.map(function (worker) {
         return el('a', { class: 'card', href: '#/admin/person/' + encodeURIComponent(worker.workerId) }, [
           el('strong', { text: worker.name }),
-          el('div', { class: 'meta', text: worker.role + (worker.active ? '' : ' · inactive') + ' · PIN ' + worker.pin })
+          el('div', { class: 'meta', text: worker.role + (worker.active ? '' : ' · inactive') })
         ]);
       }))
     ]);
@@ -764,7 +796,15 @@
         el('label', { htmlFor: 'name', text: 'Name' }),
         el('input', { id: 'name', name: 'name', required: 'required', maxlength: '80', value: worker.name }),
         el('label', { htmlFor: 'personPin', text: 'PIN' }),
-        el('input', { id: 'personPin', name: 'pin', inputmode: 'numeric', required: 'required', maxlength: '8', value: worker.pin }),
+        el('input', {
+          id: 'personPin',
+          name: 'pin',
+          inputmode: 'numeric',
+          maxlength: '8',
+          value: '',
+          placeholder: id ? 'New PIN, or leave blank' : '',
+          required: id ? null : 'required'
+        }),
         el('label', { htmlFor: 'role', text: 'Role' }),
         el('select', { id: 'role', name: 'role' }, [
           el('option', { value: 'worker', text: 'Worker', selected: worker.role !== 'admin' ? 'selected' : null }),

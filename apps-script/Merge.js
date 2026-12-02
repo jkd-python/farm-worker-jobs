@@ -114,13 +114,30 @@ var Merge = (function () {
     return { rows: rows, inserted: inserted, updated: updated, missing: missing };
   }
 
+  // Cells a sync may write. Anything else on the row stays on the sheet.
+  function writePlan(rows, key, columns) {
+    var cols = [key].concat(columns);
+    var plan = [];
+    (rows || []).forEach(function (row) {
+      cols.forEach(function (col) {
+        plan.push({
+          sheetRow: row._sheetRow || null,
+          column: col,
+          value: row[col] == null ? '' : row[col]
+        });
+      });
+    });
+    return plan;
+  }
+
   return {
     FIELD_KEY: FIELD_KEY,
     EQUIPMENT_KEY: EQUIPMENT_KEY,
     FIELD_COLUMNS: FIELD_COLUMNS,
     EQUIPMENT_COLUMNS: EQUIPMENT_COLUMNS,
     mergeDeereRows: mergeDeereRows,
-    emptyListWouldWipe: emptyListWouldWipe
+    emptyListWouldWipe: emptyListWouldWipe,
+    writePlan: writePlan
   };
 })();
 

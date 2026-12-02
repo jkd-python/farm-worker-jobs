@@ -33,6 +33,7 @@ body {
 
 button, input, select, textarea {
   font-family: inherit;
+  font-size: 1.0625rem;
   font-weight: 500;
   color: inherit;
 }
@@ -51,6 +52,9 @@ a { color: var(--button); font-weight: 600; }
 header {
   background: var(--header);
   color: var(--header-ink);
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  box-sizing: border-box;
   padding: 6px 1rem 8px;
   border-bottom: 4px solid var(--accent);
 }
@@ -67,16 +71,25 @@ header p { margin: 0; color: var(--header-ink); font-weight: 500; }
 nav {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 0.85rem;
   margin: 0;
 }
 
-nav a, nav button, .text-button {
+nav a, nav button, .text-button, a.tap, label.tap {
   background: none;
   border: 0;
+  padding: 0;
+  margin: 0;
   color: var(--button);
   text-decoration: none;
+  font-size: 1.0625rem;
   font-weight: 600;
+  line-height: 1.4;
+  min-width: 48px;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
 }
 
 header nav a, header nav button, header .text-button { color: var(--header-ink); }
@@ -188,6 +201,8 @@ img.preview {
   border-radius: 12px;
   background: var(--page);
 }
+
+img.preview[hidden] { display: none; }
 
 .row-actions { display: flex; gap: 0.8rem; margin-top: 0.45rem; }
 

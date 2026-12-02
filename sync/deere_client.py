@@ -506,12 +506,16 @@ def normalize_field(raw):
 
 def normalize_equipment(raw):
     raw = raw if isinstance(raw, dict) else {}
+    category = first_text(raw, ('category', 'equipmentCategory', 'equipmentCategoryName'))
+    type_name = first_text(raw, ('type', 'equipmentType', 'typeName', 'machineType'))
+    if not category:
+        category = type_name
     return {
         'deereId': pick_id(raw),
         'principalId': first_text(raw, ('principalId', 'principal_id')),
         'name': first_text(raw, ('name', 'equipmentName')),
-        'category': first_text(raw, ('category', 'equipmentCategory')),
-        'type': first_text(raw, ('type', 'equipmentType')),
+        'category': category,
+        'type': type_name,
         'archived': as_bool(raw.get('archived')),
     }
 

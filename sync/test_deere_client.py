@@ -2,8 +2,10 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 import deere_client
+import deere_sync
 from deere_client import (
     BASE_URL_PATHS,
     CLIENT_ID_PATHS,
@@ -121,6 +123,18 @@ class NormalizeTests(unittest.TestCase):
         self.assertFalse(rows[1]['archived'])
         self.assertNotIn('notes', rows[0])
 
+    def test_blank_category_uses_the_type_field(self):
+        filled = deere_client.normalize_equipment({
+            'id': 'm2',
+            'name': '8320',
+            'type': {'name': 'Tractor'},
+        })
+        self.assertEqual(filled['category'], 'Tractor')
+        self.assertEqual(filled['type'], 'Tractor')
+        empty = deere_client.normalize_equipment({'id': 'm3', 'name': 'Unknown'})
+        self.assertEqual(empty['category'], '')
+        self.assertEqual(empty['type'], '')
+
     def test_fields_url_uses_the_configured_base(self):
         self.assertEqual(
             fields_url('https://api.deere.com/platform/', '161145'),
@@ -140,6 +154,24 @@ class SaveTests(unittest.TestCase):
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
             with open(path, encoding='utf-8') as handle:
                 self.assertEqual(json.load(handle)['access_token'], 'x')
+
+
+class SyncRunTests(unittest.TestCase):
+    def test_log_line_starts_with_a_timestamp(self):
+        line = deere_sync.format_log('Synced 31 fields', datetime(2026, 12, 1, 18, 4, 5, tzinfo=timezone.utc))
+        self.assertTrue(line.startswith('2026-12-01 18:04:05 '))
+        self.assertIn('Synced 31 fields', line)
+
+    def test_second_run_skips_when_the_lock_is_held(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'sync.lock')
+            first = deere_sync.RunLock(path)
+            second = deere_sync.RunLock(path)
+            self.assertTrue(first.acquire())
+            self.assertFalse(second.acquire())
+            first.release()
+            self.assertTrue(second.acquire())
+            second.release()
 
 
 if __name__ == '__main__':
