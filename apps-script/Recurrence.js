@@ -107,6 +107,17 @@ var Recurrence = (function () {
     return formatYMD(new Date(parsed));
   }
 
+  function validDueDate(value) {
+    var text = isDate(value) ? dateCellToDue(value) : String(value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return '';
+    var date = new Date(text + 'T00:00:00Z');
+    return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : '';
+  }
+
+  function classifyOneTime(due, now) {
+    return due < formatYMD(now) ? 'overdue' : 'due';
+  }
+
   function parseWhen(value) {
     if (isDate(value)) return new Date(value.getTime());
     if (typeof value === 'number' && isFinite(value)) return new Date(value);
@@ -248,54 +259,21 @@ var Recurrence = (function () {
 
   function labelAt(first, last, length) {
     if (!last) return first;
-    var n = Math.min(Math.max(length, 1), last.length);
-    var shown = last.slice(0, n);
-    if (n < last.length) return first + ' ' + shown + '.';
-    return first + ' ' + shown;
+    return first + ' ' + last.slice(0, length) + '.';
   }
 
   function pickerLabels(workers) {
-    var items = (workers || []).map(function (worker) {
+    var counts = new Map();
+    return (workers || []).slice().sort(function (a, b) {
+      return String(a.workerId).localeCompare(String(b.workerId));
+    }).map(function (worker) {
       var parts = nameParts(worker.name);
-      return { workerId: String(worker.workerId || ''), first: parts.first, last: parts.last, label: '' };
+      var label = labelAt(parts.first, parts.last, 1);
+      var key = worker.role + ':' + label;
+      var count = (counts.get(key) || 0) + 1;
+      counts.set(key, count);
+      return { workerId: worker.workerId, name: count === 1 ? label : label + ' (' + count + ')', role: worker.role };
     });
-    var length = 1;
-    var guard = 0;
-    while (guard < 40) {
-      items.forEach(function (item) { item.label = labelAt(item.first, item.last, length); });
-      var groups = {};
-      items.forEach(function (item) {
-        if (!groups[item.label]) groups[item.label] = [];
-        groups[item.label].push(item);
-      });
-      var canGrow = false;
-      Object.keys(groups).forEach(function (label) {
-        var group = groups[label];
-        if (group.length < 2) return;
-        var next = {};
-        group.forEach(function (item) {
-          var ch = item.last.length > length ? item.last.charAt(length) : '';
-          next[ch] = true;
-        });
-        if (Object.keys(next).length > 1) canGrow = true;
-      });
-      if (!canGrow) {
-        Object.keys(groups).forEach(function (label) {
-          var group = groups[label];
-          if (group.length < 2) return;
-          group.sort(function (a, b) {
-            if (a.workerId < b.workerId) return -1;
-            if (a.workerId > b.workerId) return 1;
-            return 0;
-          });
-          for (var i = 1; i < group.length; i++) group[i].label = label + ' (' + (i + 1) + ')';
-        });
-        break;
-      }
-      length += 1;
-      guard += 1;
-    }
-    return items.map(function (item) { return { workerId: item.workerId, name: item.label }; });
   }
 
   // A repeat is ok only for the same worker and the same job.
@@ -310,9 +288,16 @@ var Recurrence = (function () {
   function selectWorkerJobs(jobs, workerId, now) {
     var week = [];
     var month = [];
+    var oneTime = [];
     (jobs || []).forEach(function (job) {
       if (!job || String(job.assignee) !== String(workerId)) return;
       if (!isActiveValue(job.active)) return;
+      if (job.frequency === 'one-time') {
+        if (!job.completed && validDueDate(job.dueDate)) {
+          oneTime.push(Object.assign({}, job, { status: classifyOneTime(job.dueDate, now) }));
+        }
+        return;
+      }
       var freq;
       try {
         freq = normalizeFrequency(job.frequency);
@@ -336,7 +321,8 @@ var Recurrence = (function () {
     }
     week.sort(byStatus);
     month.sort(byStatus);
-    return { week: week, month: month };
+    oneTime.sort(byStatus);
+    return { week: week, month: month, oneTime: oneTime };
   }
 
   return {
@@ -344,6 +330,8 @@ var Recurrence = (function () {
     atChicago: atChicago,
     formatYMD: formatYMD,
     dateCellToDue: dateCellToDue,
+    validDueDate: validDueDate,
+    classifyOneTime: classifyOneTime,
     periodStart: periodStart,
     classifyJob: classifyJob,
     nextDueAfterCompletion: nextDueAfterCompletion,

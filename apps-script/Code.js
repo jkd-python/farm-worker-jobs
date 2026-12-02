@@ -23,10 +23,8 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     return json_(handle_(body || {}));
   } catch (err) {
-    var message = err && err.message ? String(err.message) : 'Server error';
-    if (message.indexOf('JSON') !== -1) message = 'Bad JSON';
     console.error(err);
-    return json_({ ok: false, error: message });
+    return json_({ ok: false, error: 'Server error' });
   }
 }
 
@@ -41,6 +39,8 @@ function handle_(body) {
   if (action === 'saveJob') return saveJob_(body);
   if (action === 'listWorkers') return listWorkers_(body);
   if (action === 'saveWorker') return saveWorker_(body);
+  if (action === 'deleteWorker') return deleteWorker_(body);
+  if (action === 'saveDisplayName') return saveDisplayName_(body);
   if (action === 'lists') return lists_(body);
   if (action === 'completions') return completions_(body);
   if (action === 'requestSync') return requestSync_(body);
@@ -69,7 +69,7 @@ function pinString_(value) {
 function publicWorker_(row) {
   return {
     id: String(row.WorkerID || ''),
-    name: String(row.Name || ''),
+    name: Recurrence.displayName(row.Name),
     role: String(row.Role || '').toLowerCase()
   };
 }
@@ -104,7 +104,7 @@ function hmacHex_(text, secret) {
 function signToken_(worker) {
   var exp = Date.now() + TOKEN_MS;
   var payload = String(worker.WorkerID) + '|' + String(worker.Role || '').toLowerCase() + '|' + exp;
-  var sig = hmacHex_(payload, ensureAppSecret_());
+  var sig = hmacHex_(payload + '|' + (String(worker.Role).toLowerCase() === 'admin' ? worker.PinHash || '' : ''), ensureAppSecret_());
   return Utilities.base64EncodeWebSafe(payload + '|' + sig).replace(/=+$/, '');
 }
 
@@ -121,15 +121,16 @@ function verifyToken_(token) {
   var parts = raw.split('|');
   if (parts.length !== 4) return null;
   var payload = parts[0] + '|' + parts[1] + '|' + parts[2];
-  var expected = hmacHex_(payload, ensureAppSecret_());
+  if (!(Number(parts[2]) > Date.now())) return null;
+  var worker = findWorker_(parts[0]);
+  if (!worker || !Recurrence.isActiveValue(worker.Active) || Recurrence.isActiveValue(worker.Deleted)) return null;
+  var role = String(worker.Role || '').toLowerCase();
+  if (role !== parts[1]) return null;
+  var expected = hmacHex_(payload + '|' + (role === 'admin' ? worker.PinHash || '' : ''), ensureAppSecret_());
   if (expected.length !== parts[3].length) return null;
   var diff = 0;
   for (var i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ parts[3].charCodeAt(i);
   if (diff !== 0) return null;
-  if (!(Number(parts[2]) > Date.now())) return null;
-  var worker = findWorker_(parts[0]);
-  if (!worker || !Recurrence.isActiveValue(worker.Active)) return null;
-  if (String(worker.Role || '').toLowerCase() !== parts[1]) return null;
   return worker;
 }
 
@@ -149,13 +150,13 @@ function labelFrom_(rows, idKey, tag) {
   if (!wanted) return '';
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i][idKey] || '') === wanted) {
-      return String(rows[i].DisplayName || rows[i].Name || wanted);
+      return String(rows[i].DisplayName || '');
     }
   }
-  return wanted;
+  return '';
 }
 
-function jobView_(row, fields, equipment) {
+function jobView_(row, fields, equipment, completed) {
   var nextDue = Recurrence.dateCellToDue(row.NextDueDate);
   var frequency = String(row.Frequency || '').trim().toLowerCase();
   var view = {
@@ -168,22 +169,32 @@ function jobView_(row, fields, equipment) {
     equipmentLabel: labelFrom_(equipment, 'DeereEquipmentId', row.EquipmentTag),
     assignee: String(row.Assignee || ''),
     active: Recurrence.isActiveValue(row.Active),
-    nextDueDate: nextDue,
+    nextDueDate: frequency === 'one-time' ? '' : nextDue,
+    dueDate: Recurrence.validDueDate(row.DueDate),
+    completed: frequency === 'one-time' && completed.has(String(row.JobID)),
     notes: String(row.Notes || '')
   };
   if (frequency === 'weekly' || frequency === 'monthly') {
     view.status = Recurrence.classifyJob(frequency, nextDue, new Date());
   } else {
-    view.status = '';
+    view.status = frequency === 'one-time' && view.dueDate
+      ? (view.completed ? 'done' : Recurrence.classifyOneTime(view.dueDate, new Date())) : '';
   }
   return view;
 }
 
+function completedJobs_() {
+  return new Set(readColumns_('Completions', ['JobID', 'JobFrequency']).rows.filter(function (row) {
+    return row.JobFrequency === 'one-time';
+  }).map(function (row) { return String(row.JobID); }));
+}
+
 function allJobViews_() {
+  var completed = completedJobs_();
   var fields = readSheet_('Fields').rows;
   var equipment = readSheet_('Equipment').rows;
   return readSheet_('Jobs').rows.map(function (row) {
-    return jobView_(row, fields, equipment);
+    return jobView_(row, fields, equipment, completed);
   }).filter(function (job) { return job.jobId; });
 }
 
@@ -203,16 +214,16 @@ function randomSalt_() {
 }
 
 function workerAuthCols_() {
-  return ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil'];
+  return ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil', 'Deleted'];
 }
 
 function signInWorkers_() {
   var rows = [];
-  readColumns_('Workers', ['WorkerID', 'Name', 'Active']).rows.forEach(function (row) {
-    if (!Recurrence.isActiveValue(row.Active)) return;
+  readColumns_('Workers', ['WorkerID', 'Name', 'Active', 'Role', 'Deleted']).rows.forEach(function (row) {
+    if (!Recurrence.isActiveValue(row.Active) || Recurrence.isActiveValue(row.Deleted)) return;
     var workerId = String(row.WorkerID || '');
     if (!workerId) return;
-    rows.push({ workerId: workerId, name: String(row.Name || '') });
+    rows.push({ workerId: workerId, name: String(row.Name || ''), role: String(row.Role || '').toLowerCase() });
   });
   var labeled = Recurrence.pickerLabels(rows);
   labeled.sort(function (a, b) { return a.name.localeCompare(b.name); });
@@ -229,17 +240,22 @@ function login_(body) {
     readColumns_('Workers', workerAuthCols_()).rows.forEach(function (row) {
       if (String(row.WorkerID || '') === workerId) worker = row;
     });
-    if (!worker) return { ok: false, error: 'Wrong PIN' };
+    if (!worker || !Recurrence.isActiveValue(worker.Active) || Recurrence.isActiveValue(worker.Deleted)) {
+      return { ok: false, error: 'That account is unavailable' };
+    }
+    if (String(worker.Role || '').toLowerCase() !== 'admin') {
+      return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
+    }
     var gate = PinLock.check({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
     if (!gate.ok) return { ok: false, error: gate.error };
     var checked = Pins.check(pin, worker.PinHash, digestHex_);
-    var okPin = Recurrence.isActiveValue(worker.Active) && checked.ok;
+    var okPin = PinLock.validPin(pin) && checked.ok;
     if (!okPin) {
       var next = PinLock.fail({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
       worker.FailedCount = String(next[workerId].fails);
       worker.LockedUntil = String(next[workerId].lockedUntil);
       writeColumns_('Workers', [worker], ['FailedCount', 'LockedUntil']);
-      return { ok: false, error: 'Wrong PIN' };
+      return { ok: false, error: 'Wrong PIN. ' + PinLock.check(next, workerId, now).error };
     }
     worker.FailedCount = '0';
     worker.LockedUntil = '';
@@ -254,15 +270,15 @@ function login_(body) {
 }
 
 function clearLock_(body) {
-  var gate = requireAdmin_(body);
-  if (gate.error) return { ok: false, error: gate.error };
   var workerId = String(body.workerId || '').trim();
   return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
     var row = null;
-    readColumns_('Workers', ['WorkerID', 'FailedCount', 'LockedUntil']).rows.forEach(function (item) {
+    readColumns_('Workers', ['WorkerID', 'Role', 'Deleted', 'FailedCount', 'LockedUntil']).rows.forEach(function (item) {
       if (String(item.WorkerID || '') === workerId) row = item;
     });
-    if (!row) return { ok: false, error: 'Worker not found' };
+    if (!row || String(row.Role).toLowerCase() !== 'admin' || Recurrence.isActiveValue(row.Deleted)) return { ok: false, error: 'Admin not found' };
     row.FailedCount = '0';
     row.LockedUntil = '';
     writeColumns_('Workers', [row], ['FailedCount', 'LockedUntil']);
@@ -280,6 +296,7 @@ function myJobs_(body) {
     worker: publicWorker_(worker),
     week: view.week,
     month: view.month,
+    oneTime: view.oneTime,
     now: new Date().toISOString()
   };
 }
@@ -296,17 +313,16 @@ function listJobs_(body) {
 }
 
 function saveJob_(body) {
-  var gate = requireAdmin_(body);
-  if (gate.error) return { ok: false, error: gate.error };
   var title = String(body.title || '').trim();
   if (!title) return { ok: false, error: 'Title is required' };
   title = title.slice(0, 200);
   var frequency = String(body.frequency || '').trim().toLowerCase();
-  if (frequency !== 'weekly' && frequency !== 'monthly') {
-    return { ok: false, error: 'Frequency must be weekly or monthly' };
+  if (['one-time', 'weekly', 'monthly'].indexOf(frequency) === -1) {
+    return { ok: false, error: 'Pick a frequency' };
   }
   var assignee = String(body.assignee || '').trim();
-  if (!findWorker_(assignee)) return { ok: false, error: 'Pick a worker' };
+  var dueDate = frequency === 'one-time' ? Recurrence.validDueDate(body.dueDate) : '';
+  if (frequency === 'one-time' && !dueDate) return { ok: false, error: 'Pick a valid due date' };
   var fieldTag = String(body.fieldTag || '').trim().slice(0, 120);
   var equipmentTag = String(body.equipmentTag || '').trim().slice(0, 120);
   var notes = String(body.notes == null ? '' : body.notes).slice(0, 2000);
@@ -314,6 +330,12 @@ function saveJob_(body) {
   var requestedId = String(body.jobId || '').trim();
 
   return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
+    var assigned = assignee && findWorker_(assignee);
+    if (assignee && (!assigned || Recurrence.isActiveValue(assigned.Deleted))) {
+      return { ok: false, error: 'Pick an available assignee' };
+    }
     var data = readColumns_('Jobs', HEADERS.Jobs);
     if (!requestedId) {
       var id = 'j_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
@@ -325,7 +347,8 @@ function saveJob_(body) {
         EquipmentTag: equipmentTag,
         Assignee: assignee,
         Active: active,
-        NextDueDate: Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
+        NextDueDate: frequency === 'one-time' ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date())),
+        DueDate: dueDate,
         Notes: notes
       };
       writeColumns_('Jobs', [created], HEADERS.Jobs);
@@ -344,7 +367,10 @@ function saveJob_(body) {
     row.Assignee = assignee;
     row.Active = active;
     row.Notes = notes;
-    if (oldFrequency !== frequency) {
+    row.DueDate = dueDate;
+    if (frequency === 'one-time') {
+      row.NextDueDate = '';
+    } else if (oldFrequency !== frequency) {
       row.NextDueDate = Recurrence.dueDateForFrequencyChange(frequency, row.NextDueDate);
     } else {
       var due = Recurrence.dateCellToDue(row.NextDueDate);
@@ -358,7 +384,9 @@ function saveJob_(body) {
 function listWorkers_(body) {
   var gate = requireAdmin_(body);
   if (gate.error) return { ok: false, error: gate.error };
-  var workers = readSheet_('Workers').rows.map(function (row) {
+  var workers = readSheet_('Workers').rows.filter(function (row) {
+    return !Recurrence.isActiveValue(row.Deleted);
+  }).map(function (row) {
     return {
       workerId: String(row.WorkerID || ''),
       name: String(row.Name || ''),
@@ -370,28 +398,27 @@ function listWorkers_(body) {
 }
 
 function saveWorker_(body) {
-  var gate = requireAdmin_(body);
-  if (gate.error) return { ok: false, error: gate.error };
   var name = String(body.name || '').trim();
   if (!name) return { ok: false, error: 'Name is required' };
   name = name.slice(0, 80);
   var requestedId = String(body.workerId || '').trim();
-  var pin = pinString_(body.pin);
-  var keepPin = !!(requestedId && !pin);
-  if (!keepPin && !PinLock.validPin(pin)) return { ok: false, error: 'PIN must be 6 digits' };
+  var pin = String(body.pin == null ? '' : body.pin);
   var role = String(body.role || '').trim().toLowerCase();
   if (role !== 'admin' && role !== 'worker') return { ok: false, error: 'Role must be admin or worker' };
   var active = activeCell_(body.active);
 
   return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
     var rows = readColumns_('Workers', HEADERS.Workers).rows;
-    for (var i = 0; i < rows.length; i++) {
-      var otherId = String(rows[i].WorkerID || '');
-      if (keepPin || (requestedId && otherId === requestedId)) continue;
-      if (active === 'TRUE' && Recurrence.isActiveValue(rows[i].Active) && Pins.verify(pin, rows[i].PinHash, digestHex_)) {
-        return { ok: false, error: 'That PIN is already used by an active worker' };
-      }
+    var current = rows.find(function (row) { return String(row.WorkerID) === requestedId; });
+    if (requestedId && (!current || Recurrence.isActiveValue(current.Deleted))) return { ok: false, error: 'Worker not found' };
+    if (requestedId === String(gate.worker.WorkerID) && (role !== 'admin' || active !== 'TRUE')) {
+      return { ok: false, error: 'Your account must remain an active admin' };
     }
+    var keepPin = role === 'admin' && !pin && current && String(current.Role).toLowerCase() === 'admin' && current.PinHash;
+    if (role === 'admin' && !keepPin && !PinLock.validPin(pin)) return { ok: false, error: 'PIN must be 6 digits' };
+
     var adminCount = 0;
     for (var j = 0; j < rows.length; j++) {
       var wid = String(rows[j].WorkerID || '');
@@ -407,10 +434,10 @@ function saveWorker_(body) {
       var created = {
         WorkerID: id,
         Name: name,
-        PinHash: Pins.hash(pin, randomSalt_(), digestHex_),
+        PinHash: role === 'admin' ? Pins.hash(pin, randomSalt_(), digestHex_) : '',
         Role: role,
         Active: active,
-        FailedCount: '0',
+        FailedCount: '',
         LockedUntil: ''
       };
       writeColumns_('Workers', [created], HEADERS.Workers);
@@ -423,8 +450,8 @@ function saveWorker_(body) {
     if (!row) return { ok: false, error: 'Worker not found' };
     row.Name = name;
     if (!keepPin) {
-      row.PinHash = Pins.hash(pin, randomSalt_(), digestHex_);
-      row.FailedCount = '0';
+      row.PinHash = role === 'admin' ? Pins.hash(pin, randomSalt_(), digestHex_) : '';
+      row.FailedCount = '';
       row.LockedUntil = '';
     }
     row.Role = role;
@@ -434,29 +461,67 @@ function saveWorker_(body) {
   });
 }
 
-function mapField_(row) {
-  return {
-    deereId: String(row.DeereFieldId || ''),
-    name: String(row.Name || ''),
-    displayName: String(row.DisplayName || ''),
-    archived: String(row.Archived || ''),
-    lastSyncedAt: Recurrence.formatChicagoDisplay(row.LastSyncedAt),
-    notes: String(row.Notes || '')
-  };
+function deleteWorker_(body) {
+  return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
+    if (body.confirmed !== true) return { ok: false, error: 'Confirm deletion' };
+    var id = String(body.workerId || '');
+    if (id === String(gate.worker.WorkerID)) return { ok: false, error: 'You cannot delete your own account' };
+    var workers = readColumns_('Workers', HEADERS.Workers).rows.filter(function (row) {
+      return !Recurrence.isActiveValue(row.Deleted);
+    });
+    var target = workers.find(function (row) { return String(row.WorkerID) === id; });
+    if (!target) return { ok: false, error: 'Worker not found' };
+    var remainingAdmin = workers.some(function (row) {
+      return row !== target && Recurrence.isActiveValue(row.Active) && String(row.Role).toLowerCase() === 'admin';
+    });
+    if (!remainingAdmin) return { ok: false, error: 'Keep at least one active admin' };
+    var assignee = String(body.assignee || '');
+    if (assignee && !workers.some(function (row) {
+      return row !== target && String(row.WorkerID) === assignee && Recurrence.isActiveValue(row.Active);
+    })) return { ok: false, error: 'Pick an available assignee' };
+
+    var completed = completedJobs_();
+    var open = readColumns_('Jobs', ['JobID', 'Assignee', 'Frequency']).rows.filter(function (job) {
+      return String(job.Assignee) === id &&
+        !(String(job.Frequency).trim().toLowerCase() === 'one-time' && completed.has(String(job.JobID)));
+    });
+    open.forEach(function (job) { job.Assignee = assignee; });
+    writeColumns_('Jobs', open, ['Assignee']);
+    // Keep the name for older completions that only recorded a WorkerID.
+    target.Active = 'FALSE';
+    target.Deleted = 'TRUE';
+    target.PinHash = target.FailedCount = target.LockedUntil = '';
+    writeColumns_('Workers', [target], ['Active', 'PinHash', 'FailedCount', 'LockedUntil', 'Deleted']);
+    return { ok: true };
+  });
 }
 
-function mapEquipment_(row) {
-  return {
-    deereId: String(row.DeereEquipmentId || ''),
-    principalId: String(row.PrincipalId || ''),
-    name: String(row.Name || ''),
-    category: String(row.Category || ''),
-    type: String(row.Type || ''),
-    archived: String(row.Archived || ''),
-    lastSyncedAt: Recurrence.formatChicagoDisplay(row.LastSyncedAt),
-    notes: String(row.Notes || ''),
-    displayName: String(row.DisplayName || '')
-  };
+function listItems_(tab, key) {
+  return readColumns_(tab, [key, 'Name', 'DisplayName']).rows.map(function (row) {
+    return { key: String(row[key] || ''), name: String(row.DisplayName || ''), row: row._sheetRow };
+  });
+}
+
+function saveDisplayName_(body) {
+  var tab = body.tab;
+  if (tab !== 'Fields' && tab !== 'Equipment') return { ok: false, error: 'Unknown list' };
+  var name = String(body.name || '').trim().slice(0, 120);
+  if (!name) return { ok: false, error: 'Display name is required' };
+  return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
+    var key = tab === 'Fields' ? Merge.FIELD_KEY : Merge.EQUIPMENT_KEY;
+    var rows = readColumns_(tab, [key, 'Name', 'DisplayName']).rows;
+    var row = rows.find(function (item) {
+      return body.key ? String(item[key]) === body.key : item._sheetRow === body.row && !item[key];
+    });
+    if (!row) return { ok: false, error: 'Refresh the list and try again' };
+    row.DisplayName = name;
+    writeColumns_(tab, [row], ['DisplayName']);
+    return { ok: true };
+  });
 }
 
 function syncSnapshot_() {
@@ -464,8 +529,8 @@ function syncSnapshot_() {
   return {
     syncRequested: syncRequested_(row.SyncRequested),
     lastDeereSyncAt: Recurrence.formatChicagoDisplay(row.LastDeereSyncAt),
-    lastDeereSyncStatus: String(row.LastDeereSyncStatus || ''),
-    lastDeereSyncCounts: String(row.LastDeereSyncCounts || '')
+    lastDeereSyncStatus: row.LastDeereSyncStatus ? (row.LastDeereSyncStatus === 'OK' ? 'OK' : 'Sync failed') : '',
+    lastDeereSyncCounts: /^fields inserted=\d+ updated=\d+ missing=\d+; equipment inserted=\d+ updated=\d+ missing=\d+$/.test(String(row.LastDeereSyncCounts || '')) ? String(row.LastDeereSyncCounts) : ''
   };
 }
 
@@ -474,8 +539,8 @@ function lists_(body) {
   if (gate.error) return { ok: false, error: gate.error };
   return {
     ok: true,
-    fields: readSheet_('Fields').rows.map(mapField_),
-    equipment: readSheet_('Equipment').rows.map(mapEquipment_),
+    fields: listItems_('Fields', Merge.FIELD_KEY),
+    equipment: listItems_('Equipment', Merge.EQUIPMENT_KEY),
     sync: syncSnapshot_()
   };
 }
@@ -494,7 +559,7 @@ function completions_(body) {
       completionId: String(row.CompletionID || ''),
       jobId: String(row.JobID || ''),
       jobTitle: String(job.Title || ''),
-      workerName: String(worker.Name || ''),
+      workerName: String(row.WorkerName || worker.Name || ''),
       completedAt: Recurrence.formatChicagoDisplay(row.CompletedAt),
       note: String(row.Note || ''),
       photoLink: String(row.PhotoLink || '')
@@ -505,9 +570,9 @@ function completions_(body) {
 }
 
 function requestSync_(body) {
-  var gate = requireAdmin_(body);
-  if (gate.error) return { ok: false, error: gate.error };
   return withLock_(function () {
+    var gate = requireAdmin_(body);
+    if (gate.error) return { ok: false, error: gate.error };
     updateSettings_({ SyncRequested: 'TRUE' });
     return { ok: true, syncRequested: true };
   });
@@ -542,6 +607,7 @@ function normalizeIncoming_(raw, equipment) {
   var item = {
     deereId: id,
     name: String(raw.name == null ? '' : raw.name).slice(0, 200),
+    serial: String(raw.serial || '').slice(0, 120),
     archived: raw.archived === true || String(raw.archived).toLowerCase() === 'true'
   };
   if (equipment) {
@@ -559,14 +625,20 @@ function mergeTab_(tab, key, columns, incoming, nowIso) {
     var item = normalizeIncoming_(raw, equipment);
     if (item) normalized.push(item);
   });
-  var needed = [key].concat(columns);
+  var needed = [key, 'DisplayName'].concat(columns);
   var existing = readColumns_(tab, needed).rows;
   var merged = Merge.mergeDeereRows(existing, normalized, {
     key: key,
     columns: columns,
     now: nowIso
   });
-  writeColumns_(tab, merged.rows, [key].concat(columns));
+  var writes = merged.rows.map(function (row) {
+    if (merged.initializeNames.has(row)) return row;
+    var copy = Object.assign({}, row);
+    delete copy.DisplayName;
+    return copy;
+  });
+  writeColumns_(tab, writes, [key, 'DisplayName'].concat(columns));
   return { inserted: merged.inserted, updated: merged.updated, missing: merged.missing };
 }
 
@@ -622,6 +694,10 @@ function ensureWorkerColumn_(sh, name, afterName) {
 
 function migratePins_(body) {
   if (!secretOk_(body.secret)) return { ok: false, error: 'bad secret' };
+  return migrateWorkerPins_();
+}
+
+function migrateWorkerPins_() {
   return withLock_(function () {
     var sh = sheet_('Workers');
     ensureWorkerColumn_(sh, 'PinHash', 'Name');
@@ -644,6 +720,7 @@ function migratePins_(body) {
         return sh.getRange(2, index[name], n, 1).getValues();
       }
       var ids = col('WorkerID');
+      var roles = col('Role');
       var hashes = col('PinHash');
       var counts = col('FailedCount');
       var untils = col('LockedUntil');
@@ -653,6 +730,12 @@ function migratePins_(body) {
       var nextCount = [];
       var nextUntil = [];
       for (var r = 0; r < n; r++) {
+        if (String(roles[r][0]).toLowerCase() !== 'admin') {
+          nextHash.push(['']);
+          nextCount.push(['']);
+          nextUntil.push(['']);
+          continue;
+        }
         var plan = Pins.migrateRow({
           PIN: pins ? pins[r][0] : '',
           PinHash: hashes[r][0]
@@ -713,14 +796,6 @@ function decodePhoto_(raw) {
   return { bytes: bytes, kind: kind };
 }
 
-function stampJobDates_(rows) {
-  rows.forEach(function (row) {
-    var due = Recurrence.dateCellToDue(row.NextDueDate);
-    if (due) row.NextDueDate = due;
-  });
-  return rows;
-}
-
 function parseCompletedAt_(value) {
   var now = Date.now();
   var parsed = value ? Date.parse(String(value)) : now;
@@ -731,8 +806,6 @@ function parseCompletedAt_(value) {
 }
 
 function complete_(body) {
-  var worker = requireWorker_(body);
-  if (!worker) return { ok: false, error: 'Sign in again' };
   var jobId = String(body.jobId || '').trim();
   if (!jobId) return { ok: false, error: 'Job not found' };
   var completionId = String(body.completionId || '').trim();
@@ -743,6 +816,8 @@ function complete_(body) {
   var completedAt = parseCompletedAt_(body.completedAt);
 
   return withLock_(function () {
+    var worker = requireWorker_(body);
+    if (!worker) return { ok: false, error: 'Sign in again' };
     var existingRows = readColumns_('Completions', HEADERS.Completions).rows;
     for (var i = 0; i < existingRows.length; i++) {
       if (String(existingRows[i].CompletionID || '') !== completionId) continue;
@@ -752,16 +827,13 @@ function complete_(body) {
       }, worker.WorkerID, jobId);
       if (!verdict.ok) return { ok: false, error: verdict.error };
       var owned = findJob_(jobId);
-      if (!owned || String(owned.Assignee || '') !== String(worker.WorkerID)) {
-        return { ok: false, error: 'That job is not assigned to you' };
-      }
-      var repeat = Recurrence.applyCompletion(owned.Frequency, existingRows[i].CompletedAt, owned.NextDueDate, true);
+      var due = owned ? reconcileSchedule_(owned, existingRows[i]) : '';
       return {
         ok: true,
         duplicate: true,
         completionId: completionId,
         photoLink: String(existingRows[i].PhotoLink || ''),
-        nextDueDate: repeat.nextDueDate
+        nextDueDate: due
       };
     }
 
@@ -776,9 +848,21 @@ function complete_(body) {
     }
     if (!Recurrence.isActiveValue(job.Active)) return { ok: false, error: 'That job is inactive' };
     var frequency = String(job.Frequency || '').trim().toLowerCase();
-    if (frequency !== 'weekly' && frequency !== 'monthly') {
-      return { ok: false, error: 'Frequency must be weekly or monthly' };
+    if (['one-time', 'weekly', 'monthly'].indexOf(frequency) === -1) {
+      return { ok: false, error: 'Pick a frequency' };
     }
+
+    var oneTime = frequency === 'one-time';
+    if (oneTime && !Recurrence.validDueDate(job.DueDate)) return { ok: false, error: 'This job needs a due date' };
+    var period = oneTime ? '' : Recurrence.formatYMD(Recurrence.periodStart(frequency, completedAt));
+    var done = existingRows.find(function (row) {
+      if (String(row.JobID) !== jobId) return false;
+      if (oneTime) return row.JobFrequency === 'one-time';
+      if (row.JobFrequency && row.JobFrequency !== frequency) return false;
+      if (!row.CompletedAt || isNaN(Date.parse(String(row.CompletedAt)))) return false;
+      return Recurrence.formatYMD(Recurrence.periodStart(frequency, row.CompletedAt)) === period;
+    });
+    if (done) return { ok: true, duplicate: true, nextDueDate: reconcileSchedule_(job, done) };
 
     var photoLink = '';
     if (body.photoBase64) {
@@ -791,19 +875,39 @@ function complete_(body) {
       if (photo) photoLink = savePhoto_(completionId, photo.bytes, photo.kind);
     }
 
-    var outcome = Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false);
-    var nextDue = outcome.nextDueDate;
-    writeColumns_('Completions', [{
+    var nextDue = oneTime ? '' : Recurrence.applyCompletion(frequency, completedAt, job.NextDueDate, false).nextDueDate;
+    var entry = {
       CompletionID: completionId,
       JobID: jobId,
       WorkerID: String(worker.WorkerID),
+      WorkerName: String(worker.Name || ''),
       CompletedAt: Recurrence.formatChicago(completedAt),
       Note: note,
-      PhotoLink: photoLink
-    }], HEADERS.Completions);
-    job.NextDueDate = nextDue;
-    writeColumns_('Jobs', [job], HEADERS.Jobs);
+      PhotoLink: photoLink,
+      ScheduledBefore: Recurrence.dateCellToDue(job.NextDueDate),
+      ScheduledAfter: nextDue,
+      JobFrequency: frequency
+    };
+    writeColumns_('Completions', [entry], HEADERS.Completions);
+    reconcileSchedule_(job, entry);
     return { ok: true, completionId: completionId, photoLink: photoLink, nextDueDate: nextDue };
   });
 }
 
+
+function reconcileSchedule_(job, entry) {
+  var current = Recurrence.dateCellToDue(job.NextDueDate);
+  var after = Recurrence.dateCellToDue(entry.ScheduledAfter);
+  if (after && current !== after && current === Recurrence.dateCellToDue(entry.ScheduledBefore) &&
+      String(job.Frequency).trim().toLowerCase() === entry.JobFrequency) {
+    job.NextDueDate = after;
+    if (!job._sheetRow) {
+      job = readColumns_('Jobs', ['JobID']).rows.find(function (row) { return row.JobID === entry.JobID; });
+      if (!job) return current;
+      job.NextDueDate = after;
+    }
+    writeColumns_('Jobs', [job], ['NextDueDate']);
+    return after;
+  }
+  return current;
+}

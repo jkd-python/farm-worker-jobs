@@ -1,4 +1,4 @@
-var CACHE = 'farm-jobs-v5';
+var CACHE = 'farm-jobs-v6';
 var FILES = [
   './index.html',
   './app.js',

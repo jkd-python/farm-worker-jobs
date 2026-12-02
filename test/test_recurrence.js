@@ -161,8 +161,8 @@ test('sign-in names keep a last initial and disambiguate collisions', () => {
   ]);
   const mixedById = {};
   mixed.forEach(function (item) { mixedById[item.workerId] = item.name; });
-  assert.equal(mixedById.w1, 'Test Wi.');
-  assert.equal(mixedById.w2, 'Test Wo.');
+  assert.equal(mixedById.w1, 'Test W.');
+  assert.equal(mixedById.w2, 'Test W. (2)');
   const same = Recurrence.pickerLabels([
     { workerId: 'b', name: 'Test Worker' },
     { workerId: 'a', name: 'Test Worker' }
@@ -201,4 +201,16 @@ test('the signed-in worker sees only their own due and overdue jobs', () => {
   assert.deepEqual(view.month.map(function (job) { return job.jobId; }), ['3']);
   assert.equal(Recurrence.selectWorkerJobs(jobs, 'w2', now).week.length, 1);
   assert.equal(Recurrence.selectWorkerJobs(jobs, 'w2', now).week[0].jobId, '2');
+});
+
+test('one-time dates are real calendar dates and stay due through Chicago midnight', () => {
+  assert.equal(Recurrence.validDueDate('2026-02-29'), '');
+  assert.equal(Recurrence.validDueDate('2028-02-29'), '2028-02-29');
+  const job = { assignee: 'w1', active: true, frequency: 'one-time', dueDate: '2026-12-01' };
+  const due = new Date('2026-12-02T05:59:59Z');
+  const overdue = new Date('2026-12-02T06:00:00Z');
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w1', due).oneTime[0].status, 'due');
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w1', overdue).oneTime[0].status, 'overdue');
+  assert.equal(Recurrence.selectWorkerJobs([job], 'w2', overdue).oneTime.length, 0);
+  assert.equal(Recurrence.selectWorkerJobs([{ ...job, completed: true }], 'w1', overdue).oneTime.length, 0);
 });

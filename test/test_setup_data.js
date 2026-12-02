@@ -23,11 +23,11 @@ test('setup seeds the 31 Ops Center names and no others', () => {
 });
 
 test('tab headers match spec section 4 and hand-added columns sit outside the sync set', () => {
-  assert.deepEqual(Setup.HEADERS.Workers, ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil']);
+  assert.deepEqual(Setup.HEADERS.Workers, ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil', 'Deleted']);
   assert.deepEqual(Setup.HEADERS.Fields, ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName']);
   assert.deepEqual(Setup.HEADERS.Equipment, ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName']);
-  assert.deepEqual(Setup.HEADERS.Jobs, ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes']);
-  assert.deepEqual(Setup.HEADERS.Completions, ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink']);
+  assert.deepEqual(Setup.HEADERS.Jobs, ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes', 'DueDate']);
+  assert.deepEqual(Setup.HEADERS.Completions, ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency']);
   assert.deepEqual(Setup.HEADERS.Settings, ['SyncRequested', 'LastDeereSyncAt', 'LastDeereSyncStatus', 'LastDeereSyncCounts']);
   assert.deepEqual(Setup.TAB_ORDER, ['Workers', 'Fields', 'Equipment', 'Jobs', 'Completions', 'Settings']);
 

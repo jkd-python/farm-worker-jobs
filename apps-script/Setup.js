@@ -36,11 +36,11 @@ var FIELD_NAMES = [
 ];
 
 var HEADERS = {
-  Workers: ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil'],
+  Workers: ['WorkerID', 'Name', 'PinHash', 'Role', 'Active', 'FailedCount', 'LockedUntil', 'Deleted'],
   Fields: ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
   Equipment: ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
-  Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes'],
-  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink'],
+  Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignee', 'Active', 'NextDueDate', 'Notes', 'DueDate'],
+  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency'],
   Settings: ['SyncRequested', 'LastDeereSyncAt', 'LastDeereSyncStatus', 'LastDeereSyncCounts']
 };
 
@@ -54,13 +54,16 @@ function ensureHeaders_(sh, headers) {
       return String(cell || '').trim();
     });
   }
-  var prefixOk = headers.every(function (header, index) { return current[index] === header; });
-  if (prefixOk && current.length >= headers.length) {
+  if (current.some(Boolean)) {
+    var missing = headers.filter(function (header) { return current.indexOf(header) < 0; });
+    if (missing.length) {
+      var end = width + missing.length;
+      if (end > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), end - sh.getMaxColumns());
+      sh.getRange(1, width + 1, sh.getMaxRows(), missing.length).setNumberFormat('@');
+      sh.getRange(1, width + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
+    }
     sh.setFrozenRows(1);
     return;
-  }
-  if (sh.getLastRow() > 1) {
-    throw new Error(sh.getName() + ' headers do not match the spec and the tab already has rows. Fix row 1 by hand. Expected: ' + headers.join(', '));
   }
   sh.clear();
   sh.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -76,6 +79,7 @@ function seedFieldsIfEmpty_(sh) {
     var row = [];
     for (var i = 0; i < width; i++) row.push('');
     row[1] = name;
+    row[HEADERS.Fields.indexOf('DisplayName')] = name;
     return row;
   });
   sh.getRange(2, 1, rows.length, width).setNumberFormat('@');
@@ -106,6 +110,14 @@ function setup() {
   });
 
   var seeded = seedFieldsIfEmpty_(ss.getSheetByName('Fields'));
+  // Backfill only during the upgrade. Sync never rewrites a saved display name.
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('APP_SCHEMA') !== '1.3') {
+    migrateWorkerPins_();
+    backfillNames_('Fields', Merge.FIELD_KEY);
+    backfillNames_('Equipment', Merge.EQUIPMENT_KEY);
+    props.setProperty('APP_SCHEMA', '1.3');
+  }
   var settings = ss.getSheetByName('Settings');
   if (settings.getLastRow() < 2) {
     settings.getRange(2, 1, 1, HEADERS.Settings.length).setNumberFormat('@');
@@ -122,6 +134,16 @@ function setup() {
   ].join(' ');
   Logger.log(summary);
   return summary;
+}
+
+function backfillNames_(tab, key) {
+  var rows = readColumns_(tab, HEADERS[tab]).rows.filter(function (row) {
+    return String(row.DisplayName || '').trim() === '' && (row.Name || row[key]);
+  });
+  rows.forEach(function (row) {
+    row.DisplayName = Merge.cleanedName({ name: row.Name, deereId: row[key], principalId: row.PrincipalId }, key);
+  });
+  writeColumns_(tab, rows, ['DisplayName']);
 }
 
 function onOpen() {

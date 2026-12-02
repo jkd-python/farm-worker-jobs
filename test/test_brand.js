@@ -72,7 +72,7 @@ test('manifest, theme color, and precached icons are the Dickson Farm set', () =
   assert.equal(icons['any 192x192'], 'icons/icon-192.png');
   assert.equal(icons['any 512x512'], 'icons/icon-512.png');
   assert.equal(icons['maskable 512x512'], 'icons/icon-maskable-512.png');
-  assert.match(sw, /farm-jobs-v5/);
+  assert.match(sw, /farm-jobs-v\d+/);
   assert.match(css, /\.header-inner\s*\{[^}]*max-width:\s*40rem/);
   assert.match(css, /label\.tap\s*\{[^}]*color:\s*var\(--ink\)/);
   assert.match(css, /width:\s*100vw/);

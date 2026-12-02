@@ -510,7 +510,7 @@ def normalize_equipment(raw):
     type_name = first_text(raw, ('type', 'equipmentType', 'typeName', 'machineType'))
     if not category:
         category = type_name
-    return {
+    row = {
         'deereId': pick_id(raw),
         'principalId': first_text(raw, ('principalId', 'principal_id')),
         'name': first_text(raw, ('name', 'equipmentName')),
@@ -518,6 +518,10 @@ def normalize_equipment(raw):
         'type': type_name,
         'archived': as_bool(raw.get('archived')),
     }
+    serial = first_text(raw, ('serialNumber', 'serial', 'productIdentificationNumber', 'vin'))
+    if serial:
+        row['serial'] = serial
+    return row
 
 
 def extract_values(payload):

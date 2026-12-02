@@ -271,3 +271,15 @@ test('thirty-one fields stay thirty-one fields on a second run', () => {
   const ids = second.rows.map(function (row) { return row.DeereFieldId; });
   assert.equal(new Set(ids).size, 31);
 });
+
+test('equipment gets a cleaned default once and preserves edits on resync', () => {
+  const options = { key: Merge.EQUIPMENT_KEY, columns: Merge.EQUIPMENT_COLUMNS, now: fieldOptions.now };
+  const source = { deereId: 'machine-1', name: 'John Deere 1770 Planter (ABC) - S/N 123456' };
+  const first = Merge.mergeDeereRows([], [source], options);
+  assert.equal(first.rows[0].DisplayName, 'Planter');
+  assert.ok(first.initializeNames.has(first.rows[0]));
+  first.rows[0].DisplayName = 'North planter';
+  const second = Merge.mergeDeereRows(first.rows, [{ ...source, name: 'New name' }], options);
+  assert.equal(second.rows[0].DisplayName, 'North planter');
+  assert.equal(second.initializeNames.size, 0);
+});

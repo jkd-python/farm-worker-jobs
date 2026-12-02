@@ -221,7 +221,7 @@
         nav.push(el('a', { href: '#/admin/people', text: 'People' }));
         nav.push(el('a', { href: '#/admin/lists', text: 'Lists' }));
       }
-      nav.push(el('button', { class: 'text-button', type: 'button', text: 'Sign out', onClick: signOut }));
+      nav.push(el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: function () { forgetWorker(); signOut(); } }));
     }
     return el('header', {}, [
       el('div', { class: 'header-inner' }, [
@@ -254,16 +254,18 @@
   function loadPicked() {
     try {
       var raw = localStorage.getItem('farm-jobs-worker');
-      return raw ? JSON.parse(raw) : null;
+      var picked = raw ? JSON.parse(raw) : null;
+      return picked && picked.role ? picked : null;
     } catch (err) {
       return null;
     }
   }
 
   function rememberWorker(worker) {
-    state.picked = { workerId: worker.workerId, name: worker.name };
+    state.picked = { workerId: worker.workerId, name: worker.name, role: worker.role };
     try { localStorage.setItem('farm-jobs-worker', JSON.stringify(state.picked)); } catch (err) {}
-    render(true);
+    if (worker.role === 'admin') render(true);
+    else signIn('');
   }
 
   function forgetWorker() {
@@ -312,7 +314,8 @@
       return el('button', {
         class: 'secondary',
         type: 'button',
-        text: worker.name,
+        text: worker.role === 'admin' ? 'Admin · ' + worker.name : worker.name,
+        disabled: state.busy,
         onClick: function () { rememberWorker(worker); }
       });
     });
@@ -323,12 +326,13 @@
   }
 
   function loginScreen() {
-    if (!state.picked) return rosterScreen();
+    if (state.busy && state.picked && state.picked.role !== 'admin') return el('p', { text: 'Signing in…' });
+    if (!state.picked || state.picked.role !== 'admin') return rosterScreen();
     return el('section', {}, [
-      el('h2', { text: state.picked.name }),
+      el('h2', { text: 'Admin · ' + state.picked.name }),
       el('form', { onSubmit: onPin }, [
-        el('label', { htmlFor: 'pin', text: 'PIN' }),
-        el('input', { id: 'pin', name: 'pin', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', required: 'required' }),
+        el('label', { htmlFor: 'pin', text: '6-digit admin PIN' }),
+        el('input', { id: 'pin', name: 'pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]{6}', autocomplete: 'off', maxlength: '6', required: 'required' }),
         el('button', { class: 'primary', type: 'submit', text: state.busy ? 'Checking…' : 'Sign in', disabled: state.busy })
       ]),
       el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: forgetWorker })
@@ -337,20 +341,26 @@
 
   function onPin(event) {
     event.preventDefault();
+    signIn(event.target.elements.pin.value);
+  }
+
+  function signIn(pin) {
     if (state.busy || !state.picked) return;
-    var pin = String(event.target.pin.value || '').replace(/\s+/g, '');
     state.busy = true;
     state.error = '';
     render(true);
     api({ action: 'login', workerId: state.picked.workerId, pin: pin }).then(function (result) {
       state.busy = false;
       if (!result.ok) {
-        state.error = result.error || 'Wrong PIN';
+        state.error = result.error || 'Could not sign in';
         render(true);
         return;
       }
       state.token = result.token;
       state.worker = result.worker;
+      if (!isAdmin() && location.hash.indexOf('#/admin/') === 0) location.hash = '#/';
+      if (state.jobs.workerId !== state.worker.id) state.jobs = { week: [], month: [] };
+      render(true);
       return saveSession().then(refreshJobs).then(flush);
     }).catch(function (err) {
       state.busy = false;
@@ -376,6 +386,7 @@
   function homeScreen() {
     var week = state.jobs.week || [];
     var month = state.jobs.month || [];
+    var oneTime = state.jobs.oneTime || [];
     return el('div', {}, [
       el('section', {}, [
         el('h2', { text: 'This week' }),
@@ -385,6 +396,7 @@
         el('h2', { text: 'This month' }),
         month.length ? el('div', {}, month.map(jobCard)) : el('p', { class: 'meta', text: 'Nothing due this month.' })
       ]),
+      oneTime.length ? el('section', {}, [el('h2', { text: 'One-time jobs' }), el('div', {}, oneTime.map(jobCard))]) : null,
       el('button', { class: 'secondary', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
     ]);
   }
@@ -394,13 +406,13 @@
     var bits = [el('strong', { text: job.title || 'Job' })];
     if (job.fieldLabel) bits.push(el('div', { class: 'meta', text: 'Field: ' + job.fieldLabel }));
     if (job.equipmentLabel) bits.push(el('div', { class: 'meta', text: 'Equipment: ' + job.equipmentLabel }));
-    bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: job.status === 'overdue' ? 'Overdue' : 'Due' }));
+    bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: job.frequency === 'one-time' ? statusLine(job) : (job.status === 'overdue' ? 'Overdue' : 'Due') }));
     if (pending) bits.push(el('div', { class: 'meta', text: pending.error || 'Waiting to sync' }));
     return el('a', { class: 'card ' + (job.status || ''), href: '#/job/' + encodeURIComponent(job.jobId) }, bits);
   }
 
   function findJob(id) {
-    var lists = (state.jobs.week || []).concat(state.jobs.month || []);
+    var lists = (state.jobs.week || []).concat(state.jobs.month || [], state.jobs.oneTime || []);
     for (var i = 0; i < lists.length; i++) {
       if (lists[i].jobId === id) return lists[i];
     }
@@ -462,6 +474,7 @@
   }
 
   function statusLine(job) {
+    if (job.frequency === 'one-time') return (job.status === 'overdue' ? 'Overdue · ' : 'Due ') + job.dueDate;
     if (job.frequency === 'monthly') return job.status === 'overdue' ? 'Overdue monthly job' : 'Due this month';
     return job.status === 'overdue' ? 'Overdue weekly job' : 'Due this week';
   }
@@ -604,18 +617,23 @@
 
   function refreshJobs() {
     if (!state.token || !state.online) return Promise.resolve();
-    return api({ action: 'myJobs', token: state.token }).then(function (result) {
+    var token = state.token;
+    return api({ action: 'myJobs', token: token }).then(function (result) {
+      if (token !== state.token) return;
       if (!result.ok) {
         if (result.error === 'Sign in again') {
           state.token = '';
           state.worker = null;
+          state.admin = null;
+          state.jobs = { week: [], month: [] };
           saveSession();
+          if (state.picked && state.picked.role === 'worker') signIn('');
         } else state.error = result.error || 'Could not load jobs';
         render();
         return;
       }
       state.worker = result.worker || state.worker;
-      state.jobs = { workerId: state.worker.id, week: result.week || [], month: result.month || [] };
+      state.jobs = { version: 13, workerId: state.worker.id, week: result.week || [], month: result.month || [], oneTime: result.oneTime || [] };
       return idbSet('jobs', state.jobs);
     }).then(function () { render(); }).catch(function () { updateBanner(); });
   }
@@ -643,9 +661,10 @@
       updateBanner();
       return Promise.resolve();
     }
+    var token = state.token;
     return api({
       action: 'complete',
-      token: state.token,
+      token: token,
       completionId: item.id,
       jobId: item.jobId,
       note: item.note,
@@ -654,9 +673,13 @@
     }).then(function (result) {
       if (!result.ok) {
         if (result.error === 'Sign in again') {
+          if (token !== state.token) return drain();
           state.token = '';
           state.worker = null;
+          state.admin = null;
+          state.jobs = { week: [], month: [] };
           saveSession();
+          if (state.picked && state.picked.role === 'worker') signIn('');
           render(true);
           return;
         }
@@ -675,6 +698,7 @@
   }
 
   function needAdmin() {
+    if (!isAdmin()) return el('p', { text: 'Admin sign-in required.' });
     if (!state.online) return el('p', { text: 'Admin changes need a signal.' });
     if (state.adminFailed) {
       return el('div', {}, [
@@ -694,6 +718,7 @@
   function loadAdmin() {
     if (state.adminLoading || state.admin || !state.token) return;
     state.adminLoading = true;
+    var token = state.token;
     Promise.all([
       api({ action: 'listJobs', token: state.token }),
       api({ action: 'listWorkers', token: state.token }),
@@ -701,6 +726,7 @@
       api({ action: 'completions', token: state.token })
     ]).then(function (parts) {
       state.adminLoading = false;
+      if (token !== state.token) return;
       var bad = null;
       parts.forEach(function (part) { if (!part.ok && !bad) bad = part; });
       if (bad) {
@@ -725,6 +751,7 @@
       render();
     }).catch(function (err) {
       state.adminLoading = false;
+      if (token !== state.token) return;
       state.adminFailed = true;
       state.error = err.message || 'Could not load admin data';
       render();
@@ -743,7 +770,7 @@
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
           el('div', { class: 'meta', text: job.frequency + ' · ' + (workers[job.assignee] || 'unassigned') + (job.active ? '' : ' · inactive') }),
-          el('div', { class: 'meta', text: 'Next due ' + (job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
+          el('div', { class: 'meta', text: (job.frequency === 'one-time' ? 'Due ' : 'Next due ') + (job.dueDate || job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
         ]);
       })),
       el('h2', { text: 'Recent check-offs' }),
@@ -754,7 +781,7 @@
   function completionLine(item) {
     var link = /^https:\/\//i.test(item.photoLink || '') ? item.photoLink : '';
     return el('div', { class: 'list-line' }, [
-      el('strong', { text: item.jobTitle || item.jobId }),
+      el('strong', { text: item.jobTitle || 'Job' }),
       el('small', { text: (item.workerName || '') + (item.completedAt ? ' · ' + item.completedAt : '') }),
       item.note ? el('small', { text: item.note }) : null,
       link ? el('a', { class: 'tap', href: link, target: '_blank', rel: 'noopener', text: 'Photo' }) : null
@@ -776,24 +803,21 @@
         el('label', { htmlFor: 'title', text: 'Title' }),
         el('input', { id: 'title', name: 'title', required: 'required', maxlength: '200', value: job.title }),
         el('label', { htmlFor: 'frequency', text: 'Frequency' }),
-        el('select', { id: 'frequency', name: 'frequency' }, [
+        el('select', { id: 'frequency', name: 'frequency', onChange: jobDueDate }, [
+          el('option', { value: 'one-time', text: 'One-time', selected: job.frequency === 'one-time' }),
           el('option', { value: 'weekly', text: 'Weekly', selected: job.frequency === 'weekly' ? 'selected' : null }),
           el('option', { value: 'monthly', text: 'Monthly', selected: job.frequency === 'monthly' ? 'selected' : null })
         ]),
-        el('label', { htmlFor: 'fieldTag', text: 'Field tag' }),
-        el('input', { id: 'fieldTag', name: 'fieldTag', list: 'field-tags', value: job.fieldTag, placeholder: 'Deere field id' }),
-        dataList('field-tags', state.admin.fields),
-        el('label', { htmlFor: 'equipmentTag', text: 'Equipment tag' }),
-        el('input', { id: 'equipmentTag', name: 'equipmentTag', list: 'equipment-tags', value: job.equipmentTag, placeholder: 'Deere id, or Combine / Planter / Sprayer / Tractor' }),
-        dataList('equipment-tags', state.admin.equipment),
+        el('div', { class: 'due-date', hidden: job.frequency !== 'one-time' }, [
+          el('label', { htmlFor: 'dueDate', text: 'Due date' }),
+          el('input', { id: 'dueDate', name: 'dueDate', type: 'date', value: job.dueDate, required: job.frequency === 'one-time' })
+        ]),
+        el('label', { htmlFor: 'fieldTag', text: 'Field' }),
+        tagSelect('fieldTag', state.admin.fields, job.fieldTag),
+        el('label', { htmlFor: 'equipmentTag', text: 'Equipment' }),
+        tagSelect('equipmentTag', state.admin.equipment, job.equipmentTag),
         el('label', { htmlFor: 'assignee', text: 'Assignee' }),
-        el('select', { id: 'assignee', name: 'assignee', required: 'required' }, state.admin.workers.map(function (worker) {
-          return el('option', {
-            value: worker.workerId,
-            text: worker.name + (worker.active ? '' : ' (inactive)'),
-            selected: worker.workerId === job.assignee ? 'selected' : null
-          });
-        })),
+        el('select', { id: 'assignee', name: 'assignee' }, assigneeOptions(job.assignee)),
         el('label', { class: 'check', htmlFor: 'active' }, [
           el('input', { id: 'active', name: 'active', type: 'checkbox', checked: !!job.active }),
           'Active'
@@ -805,12 +829,30 @@
     ]);
   }
 
-  function dataList(id, rows) {
-    return el('datalist', { id: id }, (rows || []).map(function (row) {
-      var value = row.deereId || row.name;
-      var label = row.displayName || row.name || row.deereId;
-      if (!value) return null;
-      return el('option', { value: value, label: label });
+  function jobDueDate(event) {
+    var oneTime = event.target.value === 'one-time';
+    var form = event.target.form;
+    form.querySelector('.due-date').hidden = !oneTime;
+    form.elements.dueDate.required = oneTime;
+  }
+
+  function tagSelect(id, rows, selected) {
+    var options = [el('option', { value: '', text: 'None' })];
+    rows.forEach(function (row) {
+      if (!row.key || !row.name) return;
+      options.push(el('option', { value: row.key, text: row.name, selected: row.key === selected }));
+    });
+    if (selected && !rows.some(function (row) { return row.key === selected && row.name; })) {
+      options.push(el('option', { value: selected, text: 'Current tag unavailable', selected: true }));
+    }
+    return el('select', { id: id, name: id }, options);
+  }
+
+  function assigneeOptions(selected, excluding) {
+    return [el('option', { value: '', text: 'Unassigned' })].concat(state.admin.workers.filter(function (worker) {
+      return worker.workerId !== excluding && (worker.active || worker.workerId === selected);
+    }).map(function (worker) {
+      return el('option', { value: worker.workerId, text: worker.name, selected: worker.workerId === selected });
     }));
   }
 
@@ -823,6 +865,7 @@
       jobId: id,
       title: form.title.value,
       frequency: form.frequency.value,
+      dueDate: form.dueDate.value,
       fieldTag: form.fieldTag.value,
       equipmentTag: form.equipmentTag.value,
       assignee: form.assignee.value,
@@ -874,29 +917,64 @@
       el('form', { onSubmit: function (event) { savePerson(event, id); } }, [
         el('label', { htmlFor: 'name', text: 'Name' }),
         el('input', { id: 'name', name: 'name', required: 'required', maxlength: '80', value: worker.name }),
-        el('label', { htmlFor: 'personPin', text: 'PIN' }),
-        el('input', {
-          id: 'personPin',
-          name: 'pin',
-          inputmode: 'numeric',
-          maxlength: '6',
-          value: '',
-          placeholder: id ? 'New 6-digit PIN, or leave blank' : '6 digits',
-          required: id ? null : 'required'
-        }),
         el('label', { htmlFor: 'role', text: 'Role' }),
-        el('select', { id: 'role', name: 'role' }, [
-          el('option', { value: 'worker', text: 'Worker', selected: worker.role !== 'admin' ? 'selected' : null }),
-          el('option', { value: 'admin', text: 'Admin', selected: worker.role === 'admin' ? 'selected' : null })
+        el('select', { id: 'role', name: 'role', onChange: function (event) {
+          var form = event.target.form;
+          var admin = event.target.value === 'admin';
+          form.querySelector('.admin-pin').hidden = !admin;
+          form.elements.pin.disabled = !admin;
+          form.elements.pin.required = admin && worker.role !== 'admin';
+        } }, [
+          el('option', { value: 'worker', text: 'Worker', selected: worker.role !== 'admin' }),
+          el('option', { value: 'admin', text: 'Admin', selected: worker.role === 'admin' })
+        ]),
+        el('div', { class: 'admin-pin', hidden: worker.role !== 'admin' }, [
+          el('label', { htmlFor: 'personPin', text: worker.role === 'admin' ? 'New admin PIN (optional)' : 'Admin PIN' }),
+          el('input', { id: 'personPin', name: 'pin', type: 'password', inputmode: 'numeric',
+            pattern: '[0-9]{6}', maxlength: '6', autocomplete: 'new-password', disabled: worker.role !== 'admin' })
         ]),
         el('label', { class: 'check', htmlFor: 'personActive' }, [
           el('input', { id: 'personActive', name: 'active', type: 'checkbox', checked: !!worker.active }),
           'Active'
         ]),
         el('button', { class: 'primary', type: 'submit', text: 'Save person' }),
-        id ? el('button', { class: 'secondary', type: 'button', text: 'Clear lock', onClick: function () { clearLock(id); } }) : null
+        id && worker.role === 'admin' ? el('button', { class: 'secondary', type: 'button', text: 'Clear PIN delay', onClick: function () { clearLock(id); } }) : null
+      ]),
+      id && id !== state.worker.id ? deletePersonForm(worker) : null
+    ]);
+  }
+
+  function deletePersonForm(worker) {
+    return el('details', {}, [
+      el('summary', { class: 'tap', text: 'Delete worker' }),
+      el('form', { onSubmit: function (event) {
+        event.preventDefault();
+        var form = event.target;
+        if (!window.confirm('Delete ' + worker.name + '? Their check-offs will stay in history.')) return;
+        adminUpdate({ action: 'deleteWorker', workerId: worker.workerId, assignee: form.reassign.value, confirmed: true }, 'Worker deleted.', '#/admin/people');
+      } }, [
+        el('label', { htmlFor: 'reassign', text: 'Move open jobs to' }),
+        el('select', { id: 'reassign', name: 'reassign' }, assigneeOptions('', worker.workerId)),
+        el('button', { class: 'secondary', type: 'submit', text: 'Confirm delete' })
       ])
     ]);
+  }
+
+  function adminUpdate(body, notice, destination) {
+    body.token = state.token;
+    api(body).then(function (result) {
+      if (!result.ok) throw new Error(result.error || 'Could not save');
+      state.admin = null;
+      state.error = '';
+      state.notice = notice;
+      if (destination) {
+        state.keepNotice = true;
+        location.hash = destination;
+      } else render(true);
+    }).catch(function (err) {
+      state.error = err.message || 'Could not save';
+      render(true);
+    });
   }
 
   function clearLock(id) {
@@ -917,18 +995,12 @@
   function savePerson(event, id) {
     event.preventDefault();
     var form = event.target;
-    var pin = String(form.pin.value || '').replace(/\s+/g, '');
-    if (!(id && !pin) && !/^\d{6}$/.test(pin)) {
-      state.error = 'PIN must be 6 digits';
-      render(true);
-      return;
-    }
     api({
       action: 'saveWorker',
       token: state.token,
       workerId: id,
       name: form.name.value,
-      pin: form.pin.value,
+      pin: form.role.value === 'admin' ? form.elements.pin.value : '',
       role: form.role.value,
       active: form.active.checked
     }).then(function (result) {
@@ -953,26 +1025,25 @@
     var sync = state.admin.sync || {};
     return el('section', {}, [
       el('h2', { text: 'Lists' }),
-      el('p', { class: 'meta', text: 'Fields and equipment come from Deere. This screen does not edit them.' }),
       el('button', { class: 'primary', type: 'button', text: 'Sync from Deere', onClick: requestSync }),
       el('p', { class: 'meta', text: syncLine(sync) }),
       el('h2', { text: 'Fields' }),
-      el('div', {}, state.admin.fields.map(listLine)),
+      el('div', {}, state.admin.fields.map(function (row) { return listLine('Fields', row); })),
       el('h2', { text: 'Equipment' }),
-      state.admin.equipment.length ? el('div', {}, state.admin.equipment.map(listLine)) : el('p', { class: 'meta', text: 'None yet. They show up after the first sync.' })
+      state.admin.equipment.length ? el('div', {}, state.admin.equipment.map(function (row) { return listLine('Equipment', row); })) : el('p', { class: 'meta', text: 'None yet. They show up after the first sync.' })
     ]);
   }
 
-  function listLine(row) {
-    var name = row.displayName || row.name || row.deereId || 'Unnamed';
-    var bits = [name];
-    if (row.archived && String(row.archived).toUpperCase() !== 'FALSE') bits.push(row.archived);
-    if (row.category) bits.push(row.category);
-    if (row.deereId) bits.push(row.deereId);
-    return el('div', { class: 'list-line' }, [
-      el('strong', { text: name }),
-      el('small', { text: bits.slice(1).join(' · ') }),
-      row.notes ? el('small', { text: 'Notes: ' + row.notes }) : null
+  function listLine(tab, row) {
+    var inputId = tab + '-name-' + row.row;
+    return el('form', { class: 'list-line', onSubmit: function (event) {
+      event.preventDefault();
+      adminUpdate({ action: 'saveDisplayName', tab: tab, key: row.key, row: row.row,
+        name: event.target.elements.displayName.value }, 'Display name saved.');
+    } }, [
+      el('label', { htmlFor: inputId, text: 'Display name' }),
+      el('input', { id: inputId, name: 'displayName', value: row.name, required: true, maxlength: '120' }),
+      el('button', { class: 'secondary', type: 'submit', text: 'Save name' })
     ]);
   }
 
@@ -1036,17 +1107,18 @@
       var session = loaded[0];
       var jobs = loaded[1];
       var queue = loaded[2];
-      if (session && session.token && session.worker) {
+      if (session && session.token && session.worker && state.picked && state.picked.workerId === session.worker.id) {
         state.token = session.token;
         state.worker = session.worker;
       }
-      if (jobs && state.worker && jobs.workerId === state.worker.id) {
+      if (jobs && jobs.version === 13 && state.worker && jobs.workerId === state.worker.id) {
         state.jobs = jobs;
       }
       if (Array.isArray(queue)) state.pending = queue;
     }).catch(function () {}).then(function () {
       render(true);
       if (state.token && state.online) refreshJobs();
+      else if (state.online && state.picked && state.picked.role === 'worker') signIn('');
       flush();
     });
   }

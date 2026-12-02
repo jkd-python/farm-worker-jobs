@@ -54,11 +54,30 @@ var Merge = (function () {
     });
   }
 
+  function cleanedName(row, key) {
+    var name = text(row.name);
+    [row.deereId, row.principalId, row.serial].forEach(function (identifier) {
+      if (identifier) name = name.split(String(identifier)).join('');
+    });
+    name = name.replace(/\([^)]*\)/g, ' ')
+      .replace(/\b(?:serial(?:\s+(?:number|no\.?))?|s\/?n|pin|vin)\s*[:#=-]?\s*[\w-]+/gi, ' ')
+      .replace(/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi, ' ')
+      .replace(/\b(?=[a-z0-9]*\d)[a-z0-9]{13,}\b/gi, ' ')
+      .replace(/\b(?:john\s+deere|deere)\b/gi, ' ');
+    if (key === EQUIPMENT_KEY) {
+      name = name.replace(/\b\w*\d\w*\b/g, ' ');
+      var suffix = name.search(/\s+[|–—-]\s+/);
+      if (suffix >= 0) name = name.slice(0, suffix);
+    }
+    return name.replace(/\s+/g, ' ').trim().replace(/^[,;:| /]+|[,;:| /]+$/g, '')
+      || (key === FIELD_KEY ? 'Unnamed field' : 'Unnamed equipment');
+  }
+
   function mergeDeereRows(existing, incoming, options) {
     var key = options.key;
     var columns = options.columns;
     var nowIso = options.now;
-    var byId = {};
+    var byId = Object.create(null);
     (incoming || []).forEach(function (inc) {
       if (!inc) return;
       var id = text(inc.deereId);
@@ -66,7 +85,8 @@ var Merge = (function () {
       byId[id] = inc;
     });
 
-    var consumed = {};
+    var initializeNames = new Set();
+    var consumed = Object.create(null);
     var updated = 0;
     var missing = 0;
     var rows = (existing || []).map(function (row) {
@@ -94,6 +114,10 @@ var Merge = (function () {
         if (text(rows[i][key])) continue;
         if (text(rows[i].Name) !== name) continue;
         rows[i][key] = id;
+        if (!text(rows[i].DisplayName)) {
+          rows[i].DisplayName = cleanedName(inc, key);
+          initializeNames.add(rows[i]);
+        }
         applyDeere(rows[i], inc, columns, nowIso);
         consumed[id] = true;
         updated += 1;
@@ -106,12 +130,14 @@ var Merge = (function () {
       if (consumed[id]) return;
       var row = {};
       row[key] = id;
+      row.DisplayName = cleanedName(byId[id], key);
+      initializeNames.add(row);
       applyDeere(row, byId[id], columns, nowIso);
       rows.push(row);
       inserted += 1;
     });
 
-    return { rows: rows, inserted: inserted, updated: updated, missing: missing };
+    return { rows: rows, initializeNames: initializeNames, inserted: inserted, updated: updated, missing: missing };
   }
 
   // Cells a sync may write. Anything else on the row stays on the sheet.
@@ -170,6 +196,7 @@ var Merge = (function () {
     EQUIPMENT_KEY: EQUIPMENT_KEY,
     FIELD_COLUMNS: FIELD_COLUMNS,
     EQUIPMENT_COLUMNS: EQUIPMENT_COLUMNS,
+    cleanedName: cleanedName,
     mergeDeereRows: mergeDeereRows,
     emptyListWouldWipe: emptyListWouldWipe,
     writePlan: writePlan,
