@@ -24,9 +24,26 @@ await dispatch(env,async (url, init)=>{
 });
 assert.equal(called.length,3);
 assert.equal(called[1][0],valid.endpoint);
-assert.equal(called[1][1].redirect,'error');
+assert.equal(called[1][1].redirect,'manual');
+assert.equal(new Request(called[1][0],called[1][1]).redirect,'manual');
+const redirectedCalls=[];
+let redirectedWarning;
+const originalWarn=console.warn;
+try {
+  console.warn=(...args)=>{redirectedWarning=args.join(' ');};
+  await dispatch(env,async (url,init)=>{
+    redirectedCalls.push(url);
+    if (redirectedCalls.length===1) return Response.json({ok:true,deliveries:[
+      {install,endpointHash,kind:'assignment',count:1,sub:valid,job:'j_test'}
+    ]});
+    assert.equal(init.redirect,'manual');
+    return new Response(null,{status:302,headers:{Location:'https://not-allowed.example/push'}});
+  });
+} finally { console.warn=originalWarn; }
+assert.deepEqual(redirectedCalls,[env.APPS_SCRIPT_URL,valid.endpoint]);
+assert.equal(redirectedWarning,'Farm Jobs push failed: 302');
 assert.equal(called[1][1].headers['Content-Encoding'],'aes128gcm');
 assert.ok(called[1][1].headers.Authorization.startsWith('vapid '));
 assert.ok(called[1][1].body instanceof Uint8Array);
 assert.deepEqual(JSON.parse(called[2][1].body).expired,[{install,endpointHash}]);
-console.log('Dispatcher encrypted the alert, rejected an unsupported host, and pruned a gone endpoint.');
+console.log('Dispatcher encrypted the alert, rejected an unsupported host, refused a redirect, and pruned a gone endpoint.');
