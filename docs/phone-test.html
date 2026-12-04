@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Farm Jobs phone check</title>
+<body>
+<h1>Farm Jobs phone check</h1>
+<p>Staging only. This check stores no job details and does not call Google’s push service.</p>
+<p id="status" role="status">Checking Chrome…</p>
+<button id="probe" type="button">Show a test notification on this phone</button>
+<button id="refresh" type="button">Check last push receipt</button>
+<p id="receipt" role="status"></p>
+<p><a href="./">Back to Farm Jobs</a></p>
+<script>
+(function () {
+  var status = document.getElementById('status'), receipt = document.getElementById('receipt');
+  var known = {
+    received: 'Chrome received the push',
+    unreadable: 'Chrome received a push but could not read it',
+    'not-opted-in': 'Chrome received the push but its local alert registration did not match',
+    'display-requested': 'Chrome accepted the request to show the push',
+    'display-failed': 'Chrome received the push but could not display it'
+  };
+  function read() {
+    receipt.textContent = 'Reading the most recent push receipt…';
+    if (!window.indexedDB) { receipt.textContent = 'No local browser storage available.'; return; }
+    var open = indexedDB.open('farm-jobs', 1);
+    open.onupgradeneeded = function () { open.transaction.abort(); };
+    open.onerror = open.onblocked = function () { receipt.textContent = 'No local browser storage available.'; };
+    open.onsuccess = function () {
+      var db = open.result;
+      try {
+        var tx = db.transaction('kv', 'readonly');
+        var get = tx.objectStore('kv').get('stage-push-receipt');
+        tx.oncomplete = tx.onabort = function () { db.close(); };
+        get.onsuccess = function () {
+          var entry = get.result;
+          receipt.textContent = entry && known[entry.code] ? known[entry.code] + ' at ' + new Date(entry.at).toLocaleTimeString() + '.' :
+            'No push received by this diagnostic version.';
+        };
+        get.onerror = function () { receipt.textContent = 'Could not read the local receipt.'; };
+      } catch (_) { db.close(); receipt.textContent = 'Could not read the local receipt.'; }
+    };
+  }
+  status.textContent = typeof Notification === 'undefined' ? 'Notifications not supported here.' :
+    'Chrome site permission: ' + Notification.permission + '.';
+  document.getElementById('refresh').addEventListener('click', read);
+  document.getElementById('probe').addEventListener('click', function () {
+    if (!navigator.serviceWorker || typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+      status.textContent = 'Chrome needs notification permission for this staging site.';
+      return;
+    }
+    status.textContent = 'Checking the Farm Jobs service worker…';
+    navigator.serviceWorker.getRegistration('./').then(function (reg) {
+      if (!reg || !reg.active) { status.textContent = 'Open Farm Jobs staging once, then return to this check.'; return; }
+      return reg.showNotification('Farm Jobs phone check', { body: 'Local notification test', tag: 'farm-jobs-local-probe' })
+        .then(function () { status.textContent = 'Chrome accepted the local notification. Check the notification shade.'; });
+    }).catch(function () { status.textContent = 'Chrome could not show the local notification.'; });
+  });
+  read();
+})();
+</script>

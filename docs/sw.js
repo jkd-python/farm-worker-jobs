@@ -1,4 +1,4 @@
-var CACHE = 'farm-jobs-v1.6.1';
+var CACHE = 'farm-jobs-v1.6.2';
 var RELEASE = CACHE.slice('farm-jobs-v'.length);
 var VERSIONED = ['app.js', 'today.js', 'styles.css', 'config.js', 'version.js'];
 var SHELL_URL = self.registration.scope;
@@ -92,18 +92,47 @@ function alertValid(data, binding) {
   return data && binding && /^[a-f0-9]{32}$/.test(data.install || '') && binding.install === data.install &&
     (data.kind === 'assignment' || data.kind === 'morning') && binding[data.kind] === true;
 }
+// Staging only: keep the most recent receipt status locally. No identities,
+ // subscription tokens, job details, or network reporting.
+function stagePushReceipt(code) {
+  if (!self.indexedDB) return Promise.resolve();
+  return new Promise(function (resolve) {
+    var open = self.indexedDB.open('farm-jobs', 1);
+    open.onupgradeneeded = function () { open.transaction.abort(); };
+    open.onerror = open.onblocked = resolve;
+    open.onsuccess = function () {
+      var db = open.result;
+      try {
+        var tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put({ code: code, at: Date.now() }, 'stage-push-receipt');
+        tx.oncomplete = tx.onabort = tx.onerror = function () { db.close(); resolve(); };
+      } catch (_) { db.close(); resolve(); }
+    };
+  });
+}
+
 self.addEventListener('push', function (event) {
   var data;
-  try { data = event.data && event.data.json(); } catch (_) { return; }
-  event.waitUntil(readAlertBinding().then(function (binding) {
-    if (!alertValid(data, binding) || !Number.isSafeInteger(data.count) || data.count < 1) return;
+  try { data = event.data && event.data.json(); } catch (_) {
+    event.waitUntil(stagePushReceipt('unreadable'));
+    return;
+  }
+  if (!data || !Number.isSafeInteger(data.count) || data.count < 1) {
+    event.waitUntil(stagePushReceipt('unreadable'));
+    return;
+  }
+  event.waitUntil(stagePushReceipt('received').then(readAlertBinding).then(function (binding) {
+    if (!alertValid(data, binding)) return stagePushReceipt('not-opted-in');
     var singular = data.count === 1;
     var body = data.kind === 'assignment' ? data.count + (singular ? ' new job' : ' new jobs') :
       data.count + (singular ? ' job due today' : ' jobs due today');
-    return self.registration.showNotification('Farm Jobs', {
-      body: body, icon: new URL('icons/icon-192.png', SHELL_URL).href,
-      tag: 'farm-jobs-' + data.kind, data: { install: data.install, kind: data.kind, job: data.job || '' }
-    });
+    return Promise.resolve().then(function () {
+      return self.registration.showNotification('Farm Jobs', {
+        body: body, icon: new URL('icons/icon-192.png', SHELL_URL).href,
+        tag: 'farm-jobs-' + data.kind, data: { install: data.install, kind: data.kind, job: data.job || '' }
+      });
+    }).then(function () { return stagePushReceipt('display-requested'); },
+      function () { return stagePushReceipt('display-failed'); });
   }));
 });
 self.addEventListener('notificationclick', function (event) {

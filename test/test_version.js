@@ -155,7 +155,7 @@ test('same, older, and invalid release markers do not show an update', async () 
 });
 
 test('service worker shows count-only alerts and ignores a signed-out worker', async () => {
-  const listeners = {}, shown = [], opened = [];
+  const listeners = {}, shown = [], opened = [], receipts = [];
   const self = {
     registration: { scope, showNotification: async (title, details) => shown.push([title, details]) },
     addEventListener: (name, fn) => { listeners[name] = fn; },
@@ -165,6 +165,7 @@ test('service worker shows count-only alerts and ignores a signed-out worker', a
   vm.runInContext(sw,c);
   let binding = { install:'a'.repeat(32), assignment:true, morning:true };
   c.readAlertBinding = async () => binding;
+  c.stagePushReceipt = async (code) => { receipts.push(code); };
   function fire(name, fields) {
     let ran;
     listeners[name]({ ...fields, waitUntil: promise => { ran = promise; } });
@@ -172,6 +173,7 @@ test('service worker shows count-only alerts and ignores a signed-out worker', a
   }
   const payload = { install: binding.install, kind:'assignment', count:1, job:'j_abc', title:'Private job name' };
   await fire('push',{data:{json:()=>payload}});
+  assert.deepEqual(receipts.splice(0), ['received','display-requested']);
   assert.equal(shown[0][0],'Farm Jobs');
   assert.equal(shown[0][1].body,'1 new job');
   assert.equal(JSON.stringify(shown).includes('Private job name'),false);
@@ -181,6 +183,9 @@ test('service worker shows count-only alerts and ignores a signed-out worker', a
   binding = null;
   await fire('push',{data:{json:()=>payload}});
   assert.equal(shown.length,1);
+  assert.deepEqual(receipts.splice(0), ['received','not-opted-in']);
+  await fire('push',{data:{json:()=>{throw new Error('malformed');}}});
+  assert.deepEqual(receipts.splice(0), ['unreadable']);
   await fire('notificationclick',{notification});
   assert.equal(opened[1],scope+'#/');
 });
