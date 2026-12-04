@@ -278,3 +278,6 @@ button.danger {
 .today-section.overdue h3, .card.overdue, .tag.overdue { color: #B42318; }
 .card.overdue { border-left-color: #B42318; }
 .hours-edit input { margin-top: 0.3rem; }
+
+.overview-count { font-size: 2rem; }
+.overview-completed { margin-block-start: 1rem; padding-block-start: 1rem; border-block-start: 2px solid var(--line); }
