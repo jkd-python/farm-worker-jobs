@@ -1,9 +1,20 @@
 {
-  "name": "jobs",
+  "name": "farm-jobs-staging",
+  "main": "./push/staging.js",
   "compatibility_date": "2026-12-02",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": true,
+  "preview_urls": false,
   "assets": {
-    "directory": "./docs"
+    "directory": "./docs",
+    "binding": "ASSETS",
+    "run_worker_first": true
   },
-  "previews": {}
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  }
 }
