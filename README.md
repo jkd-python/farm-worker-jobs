@@ -152,6 +152,8 @@ Open the Cloudflare URL in the phone browser while you have a signal, sign in, a
 
 Select one or more workers in the job form. In the Sheet, enter their worker IDs separated by commas in `Assignees`. An empty cell means Unassigned. A check-off by one assignee counts for everyone and records who did the work.
 
+**My jobs** shows overdue jobs, calendar jobs due today or in the next seven days, and a separate Service due soon section for near-threshold engine-hour jobs. **Upcoming** shows future calendar deadlines beyond that window as well as later engine-hour jobs, using the same cached assignments when offline. Deadlines use America/Chicago: weekly jobs are due Sunday, monthly jobs are due on the last day of the month, and either can be checked off once its period starts. A calendar job becomes overdue the day after its deadline.
+
 A weekly job is Monday 00:00 through Sunday, America/Chicago. A monthly job is the calendar month. Checking a job off covers one period: the period `NextDueDate` already points at. If that period is still in the future, the date does not move, so a second check-off in the same week or month does not skip a period. A missed job stays overdue, and one check-off advances it only one week or one month.
 
 ## Section 10 acceptance checks

@@ -99,6 +99,7 @@ nav a, nav button, .text-button, a.tap {
 }
 
 header nav a, header nav button, header .text-button { color: var(--header-ink); }
+header nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 0.25em; }
 
 label.tap {
   color: var(--ink);

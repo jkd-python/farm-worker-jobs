@@ -56,6 +56,7 @@
   function route() {
     var parts = location.hash.replace(/^#/, '').split('/').filter(Boolean);
     if (!parts.length) return { name: 'home' };
+    if (parts[0] === 'upcoming') return { name: 'upcoming' };
     if (parts[0] === 'job' && parts[1]) return { name: 'job', id: decodeURIComponent(parts[1]) };
     if (parts[0] === 'admin' && parts[1] === 'jobs') return { name: 'adminJobs' };
     if (parts[0] === 'admin' && parts[1] === 'job') {
@@ -202,7 +203,7 @@
   }
 
   function shell(current) {
-    var kids = [header()];
+    var kids = [header(current)];
     var banner = bannerText();
     if (banner) kids.push(el('div', { class: 'banner', 'data-banner': '1', text: banner }));
     else kids.push(el('div', { class: 'banner', 'data-banner': '1', hidden: true }));
@@ -212,10 +213,11 @@
     return el('main', { class: 'app' }, kids);
   }
 
-  function header() {
+  function header(current) {
     var nav = [];
     if (state.worker) {
-      nav.push(el('a', { href: '#/', text: 'My jobs' }));
+      nav.push(el('a', { href: '#/', text: 'My jobs', 'aria-current': current.name === 'home' ? 'page' : null }));
+      nav.push(el('a', { href: '#/upcoming', text: 'Upcoming', 'aria-current': current.name === 'upcoming' ? 'page' : null }));
       if (isAdmin()) {
         nav.push(el('a', { href: '#/admin/jobs', text: 'Jobs' }));
         nav.push(el('a', { href: '#/admin/people', text: 'People' }));
@@ -236,6 +238,7 @@
     if (!apiUrl()) return setupScreen();
     if (!state.worker) return loginScreen();
     if (current.name === 'job') return jobScreen(current.id);
+    if (current.name === 'upcoming') return homeScreen(true);
     if (current.name === 'adminJobs') return adminJobsScreen();
     if (current.name === 'editJob') return editJobScreen(current.id);
     if (current.name === 'people') return peopleScreen();
@@ -388,17 +391,24 @@
     else render(true);
   }
 
-  function homeScreen() {
+  function homeScreen(upcoming) {
     var jobs = (state.jobs.items || []).filter(function (job) {
       return !isAdmin() || !state.workerFilter || String(job.assignees || job.assignee || '').split(',').includes(state.workerFilter);
     });
     var groups = Today.group(jobs, new Date());
-    var sections = [
-      ['overdue', 'Overdue', 'No overdue jobs'],
-      ['today', 'Due today', 'Nothing due today'],
-      ['week', 'This week', 'Nothing else due this week']
+    var sections = upcoming ? [
+      ['week', 'Next 7 days'],
+      ['later', 'Later'],
+      ['serviceLater', 'Later service'],
+      ['unscheduled', 'No due date']
+    ] : [
+      ['overdue', 'Overdue'],
+      ['today', 'Due today'],
+      ['serviceSoon', 'Service due soon'],
+      ['week', 'Next 7 days'],
+      ['unavailable', 'Hours unavailable']
     ];
-    var hasDue = sections.some(function (section) { return groups[section[0]].length; });
+    var visible = sections.filter(function (section) { return groups[section[0]].length; });
     var filter = isAdmin() ? el('div', {}, [
       el('label', { htmlFor: 'today-worker', text: 'Worker' }),
       el('select', { id: 'today-worker', onChange: function (event) {
@@ -409,19 +419,16 @@
       })))
     ]) : null;
     return el('div', {}, [
-      el('h2', { text: 'Today' }),
+      el('h2', { text: upcoming ? 'Upcoming' : 'Today' }),
       filter,
-      hasDue ? el('div', {}, sections.map(function (section) {
-        var cards = groups[section[0]];
+      visible.length ? el('div', {}, visible.map(function (section) {
         return el('section', { class: 'today-section ' + section[0] }, [
           el('h3', { text: section[1] }),
-          cards.length ? el('div', {}, cards.map(jobCard)) : el('p', { class: 'meta', text: section[2] })
+          el('div', {}, groups[section[0]].map(jobCard))
         ]);
-      })) : el('p', { class: 'meta', text: 'No jobs due.' }),
-      groups.unavailable.length ? el('section', { class: 'today-section' }, [
-        el('h3', { text: 'Hours unavailable' }),
-        el('div', {}, groups.unavailable.map(jobCard))
-      ]) : null,
+      })) : el('p', { class: 'meta', text: upcoming ? 'No upcoming jobs.' : 'No jobs due in the next 7 days.' }),
+      !upcoming && (groups.later.length || groups.serviceLater.length || groups.unscheduled.length)
+        ? el('a', { class: 'tap', href: '#/upcoming', text: 'View all upcoming jobs' }) : null,
       el('button', { class: 'secondary', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
     ]);
   }
@@ -476,6 +483,8 @@
       job.fieldLabel ? el('p', { text: 'Field: ' + job.fieldLabel }) : null,
       job.equipmentLabel ? el('p', { text: 'Equipment: ' + job.equipmentLabel }) : null,
       job.notes ? el('p', { class: 'meta', text: job.notes }) : null,
+      job.opensOn && !job.canCheckOff
+        ? el('p', { class: 'meta', text: 'Check-off opens ' + Today.formatDue(job.opensOn) + '.' }) : null,
       pending && pending.error ? el('div', { class: 'error', text: pending.error }) : null,
       pending && !pending.error ? el('p', { text: 'Saved on this phone. Waiting to sync.' }) : null,
       el('form', { onSubmit: function (event) { onComplete(event, job, file); } }, [
@@ -492,7 +501,7 @@
           class: 'primary',
           type: 'submit',
           text: state.busy ? 'Saving…' : 'Check off',
-          disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'later' || (job.status === 'unavailable' && !isAdmin()) : job.frequency !== 'one-time' && (job.status === 'week' || job.status === 'later'))
+          disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'serviceLater' || (job.status === 'unavailable' && !isAdmin()) : !job.canCheckOff)
         })
       ]),
       pending && pending.error ? el('div', { class: 'row-actions' }, [
@@ -508,7 +517,9 @@
       if (job.status === 'overdue') return 'Service due · ' + job.engineHours + ' hrs';
       return 'due in ' + Number(Math.max(job.hoursRemaining, 0.01).toFixed(2)) + ' hrs';
     }
-    return (job.status === 'overdue' ? 'Overdue · ' : 'Due ') + (job.displayDue || '');
+    if (job.status === 'done') return 'Completed';
+    if (!job.displayDue) return 'No due date';
+    return (job.status === 'overdue' ? 'Overdue · ' : 'Due ') + Today.formatDue(job.displayDue);
   }
 
   function onComplete(event, job, fileInput) {
@@ -807,7 +818,7 @@
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
           el('div', { class: 'meta', text: (job.frequency === 'hours' ? 'Every ' + job.intervalHours + ' engine hours' : job.frequency) + ' · ' + (names.join(', ') || 'Unassigned') + (job.active ? '' : ' · inactive') }),
-          el('div', { class: 'meta', text: job.frequency === 'hours' ? statusLine(Today.describe(job, new Date())) : (job.frequency === 'one-time' ? 'Due ' : 'Next due ') + (job.dueDate || job.nextDueDate || '—') + (job.status ? ' · ' + job.status : '') })
+          el('div', { class: 'meta', text: statusLine(Today.describe(job, new Date())) })
         ]);
       })),
       el('h2', { text: 'Recent check-offs' }),
@@ -1203,7 +1214,8 @@
     });
     setInterval(function () {
       flush();
-      if (route().name === 'home' && document.visibilityState === 'visible') {
+      var screenName = route().name;
+      if ((screenName === 'home' || screenName === 'upcoming') && document.visibilityState === 'visible') {
         if (state.online) refreshJobs();
         else render();
       }
