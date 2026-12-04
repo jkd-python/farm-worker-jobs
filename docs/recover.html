@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reopen Farm Jobs</title>
+<style>
+body { font: 1.1rem/1.5 system-ui,sans-serif; color:#0b391d; margin:2rem auto; padding:0 1rem; max-width:32rem }
+a,button { color:#0b391d; font:inherit }
+</style>
+<h1>Reopen Farm Jobs</h1>
+<p id="status" role="status">Checking for the fixed app. Your saved check-offs and sign-in are not deleted.</p>
+<p><a href="./">Open Farm Jobs</a> · <button id="retry" type="button">Check again</button></p>
+<script>
+(function () {
+  var status = document.getElementById('status');
+  function openApp() { window.location.replace(new URL('./', window.location.href)); }
+  if (!navigator.serviceWorker) {
+    status.textContent = 'Use the link below to open Farm Jobs.';
+    return;
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', openApp, { once: true });
+  async function update() {
+    try {
+      var registration = await navigator.serviceWorker.getRegistration(new URL('./', window.location.href));
+      if (!registration) { openApp(); return; }
+      await registration.update();
+      status.textContent = 'Update checked. If the app does not open on its own, use the link below.';
+    } catch (error) {
+      status.textContent = 'Could not check for an update. Check your connection and try again.';
+    }
+  }
+  document.getElementById('retry').addEventListener('click', update);
+  update();
+})();
+</script>
+</html>
