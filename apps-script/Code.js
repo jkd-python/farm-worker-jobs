@@ -43,6 +43,8 @@ function handle_(body) {
   if (action === 'alertStop') return alertStop_(body);
   if (action === 'alertBatch') return alertBatch_(body);
   if (action === 'alertPrune') return alertPrune_(body);
+  if (action === 'digestAccept') return digestAccept_(body);
+  if (action === 'digestView') return digestView_(body);
   if (action === 'editCompletionHours') return editCompletionHours_(body);
   if (action === 'complete') return complete_(body);
   if (action === 'listJobs') return listJobs_(body);

@@ -28,14 +28,19 @@ function alertDeviceId_(token) {
 }
 function alertInfo_(body) {
   var worker = requireWorker_(body);
-  if (!worker || String(worker.Role).toLowerCase() !== 'worker') return { ok: false, error: 'Sign in again' };
-  return { ok: true, publicKey: alertKey_() };
+  if (!worker) return { ok: false, error: 'Sign in again' };
+  return { ok: true, publicKey: alertKey_(), evening: String(worker.Role).toLowerCase() === 'admin' };
 }
 function alertSave_(body) {
   if (!alertKey_()) return { ok: false, error: 'Alerts are not available yet.' };
   return withLock_(function () {
     var worker = requireWorker_(body);
-    if (!worker || String(worker.Role).toLowerCase() !== 'worker') return { ok: false, error: 'Sign in again' };
+    if (!worker) return { ok: false, error: 'Sign in again' };
+    var admin = String(worker.Role).toLowerCase() === 'admin';
+    if (admin ? (!worker.PinHash || body.evening !== true || body.assignment === true || body.morning === true) :
+        (body.evening === true || !(body.assignment === true || body.morning === true))) {
+      return { ok: false, error: 'This alert does not apply to your account.' };
+    }
     var sub = body.subscription || {};
     var keys = sub.keys || {};
     if (!alertId_(body.install) || !alertText_(body.stopKey, 64) || body.personal !== true ||
@@ -59,13 +64,15 @@ function alertSave_(body) {
       if (old.sub.endpoint === sub.endpoint && prop !== name) {
         if (old.worker !== identity) return { ok: false, error: 'Alerts stay off on shared devices.' };
         props.deleteProperty(prop);
+        digestDrop_(props, prop.slice(ALERT_PREFIX.length));
         owned--;
       }
     }
     if (owned >= 8) return { ok: false, error: 'Too many devices have alerts enabled.' };
     props.setProperty(name, JSON.stringify({
       worker: identity, device: alertDeviceId_(body.token), stopHash: digestHex_(body.stopKey),
-      assignment: body.assignment === true, morning: body.morning === true,
+      assignment: !admin && body.assignment === true, morning: !admin && body.morning === true,
+      evening: admin && body.evening === true, adminKey: admin ? digestCredential_(worker) : '',
       sub: { endpoint: sub.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }
     }));
     return { ok: true };
@@ -77,7 +84,10 @@ function alertStop_(body) {
     var p = alertProps_(), key = ALERT_PREFIX + body.install;
     var current = alertRead_(p.getProperty(key));
     // A scoped stop-only credential allows clearing when an old session expired.
-    if (current && sameSecret_(current.stopHash, digestHex_(body.stopKey))) p.deleteProperty(key);
+    if (current && sameSecret_(current.stopHash, digestHex_(body.stopKey))) {
+      p.deleteProperty(key);
+      digestDrop_(p, body.install);
+    }
     return { ok: true };
   });
 }
@@ -105,16 +115,19 @@ function alertRecordAssignment_(actor, before, after, jobId, active) {
     console.warn('Farm Jobs could not queue a notification.');
   }
 }
-function alertDueToday_(job, date) {
-  if (!job.active || job.completed || job.frequency === 'hours') return false;
+function alertCalendarDeadline_(job, date) {
+  if (job.frequency === 'hours') return '';
   var recurring = job.frequency === 'weekly' || job.frequency === 'monthly';
   var anchor = recurring ? job.calendarDue || job.nextDueDate || date :
     job.dueDate || job.calendarDue || job.nextDueDate;
-  if (!Recurrence.validDueDate(anchor)) return false;
+  if (!Recurrence.validDueDate(anchor)) return '';
   var deadline = new Date(anchor + 'T00:00:00Z');
   if (job.frequency === 'weekly') deadline.setUTCDate(deadline.getUTCDate() + (7 - deadline.getUTCDay()) % 7);
   if (job.frequency === 'monthly') deadline.setUTCMonth(deadline.getUTCMonth() + 1, 0);
-  return deadline.toISOString().slice(0, 10) === date;
+  return deadline.toISOString().slice(0, 10);
+}
+function alertDueToday_(job, date) {
+  return job.active && !job.completed && alertCalendarDeadline_(job, date) === date;
 }
 function alertAuthorized_(body) {
   var expected = alertProps_().getProperty('ALERT_DISPATCH_SECRET') || '';
@@ -132,7 +145,8 @@ function alertBatch_(body) {
     var pending = Object.keys(all).filter(function (k) { return k.indexOf(ALERT_QUEUE) === 0; })
       .map(function (k) { return [k, alertRead_(all[k])]; })
       .filter(function (q) { return q[1] && q[1].after <= time; });
-    if (!morning && !pending.length) return { ok: true, deliveries: [] };
+    var digest = minute >= 1110 && minute < 1125 ? digestCollect_(p, all, date, now) : [];
+    if (!morning && !pending.length) return { ok: true, deliveries: digest };
     var installs = Object.keys(all).filter(function (k) { return k.indexOf(ALERT_PREFIX) === 0; });
     var workers = installs.length ? readColumns_('Workers', ['WorkerID', 'Role', 'Active', 'Deleted']).rows : [];
     var required = deviceRequired_();
@@ -171,7 +185,7 @@ function alertBatch_(body) {
       p.setProperty('alert_morning_date', date);
     }
     // Claim each batch once. A failed push is dropped rather than delivered twice or late.
-    return { ok: true, deliveries: out };
+    return { ok: true, deliveries: out.concat(digest) };
   });
 }
 function alertPrune_(body) {
@@ -182,7 +196,10 @@ function alertPrune_(body) {
       if (!row || !alertId_(row.install)) return;
       var key = ALERT_PREFIX + row.install;
       var record = alertRead_(p.getProperty(key));
-      if (record && sameSecret_(digestHex_(record.sub.endpoint), String(row.endpointHash || ''))) p.deleteProperty(key);
+      if (record && sameSecret_(digestHex_(record.sub.endpoint), String(row.endpointHash || ''))) {
+        p.deleteProperty(key);
+        digestDrop_(p, row.install);
+      }
     });
     return { ok: true };
   });

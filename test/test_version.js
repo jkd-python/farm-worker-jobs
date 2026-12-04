@@ -184,3 +184,29 @@ test('service worker shows count-only alerts and ignores a signed-out worker', a
   await fire('notificationclick',{notification});
   assert.equal(opened[1],scope+'#/');
 });
+
+test('evening push shows only approved counts and opens the admin digest without switching accounts', async () => {
+  const handlers={},shown=[],opened=[];
+  const self={
+    registration:{scope,showNotification:async (title,details) => shown.push([title,details])},
+    addEventListener:(name,fn)=>{handlers[name]=fn;},
+    clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)}
+  };
+  const ctx=vm.createContext({URL,self});
+  vm.runInContext(sw,ctx);
+  const install='a'.repeat(32);
+  let binding={install,evening:true};
+  ctx.readAlertBinding=async()=>binding;
+  function event(type,data) {let p;handlers[type]({...data,waitUntil:promise=>{p=promise;}});return p;}
+  await event('push',{data:{json:()=>({install,kind:'evening',count:5,completed:3,attention:2,cleared:0,title:'private title'})}});
+  assert.equal(shown[0][1].body,'3 completed, 2 need attention');
+  assert.equal(JSON.stringify(shown).includes('private title'),false);
+  await event('push',{data:{json:()=>({install,kind:'evening',count:1,completed:0,attention:0,cleared:1})}});
+  assert.equal(shown[1][1].body,'1 block cleared');
+  const notification={close(){},data:shown[0][1].data};
+  await event('notificationclick',{notification});
+  assert.equal(opened[0],scope+'#/admin/digest');
+  binding={install,evening:false};
+  await event('notificationclick',{notification});
+  assert.equal(opened[1],scope+'#/');
+});

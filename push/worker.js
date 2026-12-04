@@ -20,12 +20,14 @@ export async function dispatch(env, request = fetch, generate = webPush.generate
     return json;
   }
   const data = await call('alertBatch');
-  const expired = [];
+  const expired = [], accepted = [];
   for (const row of data.deliveries) {
     try {
-      if (!/^[a-f0-9]{32}$/.test(row.install) || !['morning','assignment'].includes(row.kind) ||
+      if (!/^[a-f0-9]{32}$/.test(row.install) || !['morning','assignment','evening'].includes(row.kind) ||
           !Number.isSafeInteger(row.count) || row.count < 1 || !endpointAllowed(new URL(row.sub.endpoint))) continue;
-      const payload = JSON.stringify({ install: row.install, kind: row.kind, count: row.count, job: row.job || '' });
+      const payload = JSON.stringify(row.kind === 'evening' ? { install: row.install, kind: row.kind, count: row.count,
+        completed: row.completed, attention: row.attention, cleared: row.cleared } :
+        { install: row.install, kind: row.kind, count: row.count, job: row.job || '' });
       const details = generate(row.sub, payload, { TTL: 300, urgency: 'normal', vapidDetails: {
         subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY
       } });
@@ -33,8 +35,10 @@ export async function dispatch(env, request = fetch, generate = webPush.generate
         body: details.body, redirect: 'error', signal: AbortSignal.timeout(7000) });
       if (result.status === 404 || result.status === 410) expired.push({ install: row.install, endpointHash: row.endpointHash });
       else if (!result.ok) console.warn('Farm Jobs push failed: ' + result.status);
+      else if (row.kind === 'evening') accepted.push({ install: row.install, ack: row.ack, endpointHash: row.endpointHash });
     } catch (_) { console.warn('Farm Jobs could not deliver an alert.'); }
   }
+  if (accepted.length) await call('digestAccept', { accepted });
   if (expired.length) await call('alertPrune', { expired });
 }
 
