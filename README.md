@@ -216,3 +216,18 @@ Run `setup` on the existing Apps Script project and deploy a new version at its 
 - **29–32:** Confirm the Today groups and date/location sort, overdue contrast, empty text, and an offline reload. Sign in as admin and try All workers and an individual worker.
 - **33–36:** Try creating an hours job without a machine or a positive interval. Verify due-soon and due thresholds against a synced machine. Check off the job, confirm the completion’s hours and the new baseline, and edit the latest completion hours as admin. For a machine without a reading, verify the unavailable label and enter hours manually as admin at check-off.
 - **37–38:** Verify the read-only sync locally on the box with existing access, the Workers free plan, and the brand on the Today and hours-job screens.
+
+### v1.6.0 notification rollout
+
+Alerts are opt-in per personal browser, with separate switches on Today. Known shared browsers stay ineligible; “Not you?” or sign-out stops the old worker's alerts without clearing check-offs. Turning alerts back on requires personal-device confirmation. Revoking an approved browser prevents future dispatches. Alerts show counts only. New assignments wait two minutes after the last assignment (capped at ten minutes to avoid indefinite delay); ordinary edits send nothing. The morning summary is scheduled for 6:30 a.m. America/Chicago and only counts jobs in Due today. Empty mornings and engine-hour or overdue-only warnings do not notify. Allow normal delivery latency. Previously delivered OS notifications cannot be retracted remotely.
+
+Production notification setup is deliberately **not** in the normal website deployment. Configure it only after the release is approved:
+
+1. Deploy the updated Apps Script to the existing web-app URL. It remains inert until the new configuration is present. No spreadsheet migration.
+2. Generate a dedicated VAPID keypair and a separate long random dispatch secret. Set Apps Script script properties `ALERT_VAPID_PUBLIC` and `ALERT_DISPATCH_SECRET`. Never copy private credentials into the repo, Sheets, or chat.
+3. From `push/`, install locked dependencies (`npm ci`). Deploy the separate `farm-jobs-push` Cloudflare Worker using `push/wrangler.jsonc`, not the existing website's config. Set Worker secrets `APPS_SCRIPT_URL` (existing /exec URL), `ALERT_DISPATCH_SECRET` (same value as Apps Script), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (a contact URL or mailto URI). The Worker has no public route and runs once per minute. No scheduler or account change is made by this PR. Set up a staging copy with separate keys and subscriptions for tests before using production.
+4. Publish the website after verifying the backend and Worker in staging. On Android and an iOS Home Screen installation, opt in on one personal device, check allow/deny, group two new assignments into one count-only alert, tap a single job alert, test a due-today summary and a no-due morning, then sign out, switch workers and revoke an approved device. Confirm a known shared browser cannot opt in and that existing offline check-offs survive the update.
+
+Dispatch claims each batch once. If the browser push provider fails, the batch is not resent late and may be missed. This is an optional reminder, not the job record. A provider marking an endpoint gone causes its registration to be removed.
+
+With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
