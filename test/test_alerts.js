@@ -118,3 +118,73 @@ test('morning does not send when today has only overdue and service jobs', () =>
   x.skip(1);
   assert.equal(x.batch().length,0);
 });
+
+function browserAlerts(ctx) {
+  const values = new Map();
+  const localStorage = {
+    get length() { return values.size; }, key: i => [...values.keys()][i],
+    getItem: key => values.get(key), setItem: (key, val) => values.set(key,val)
+  };
+  const c = vm.createContext({ navigator: { onLine: true }, localStorage });
+  const app = readFileSync(join(__dirname,'../docs/app.js'),'utf8');
+  vm.runInContext(app.replace(/^  boot\(\);$/m, `
+    render = function () {};
+    saveAlertContext = function () { return Promise.resolve(); };
+    alertUi.ready = true;
+    alertRoster = [{workerId:'admin',role:'admin'},{workerId:'jon',role:'worker'},{workerId:'crew',role:'worker'}];
+    this.browser = {
+      setContext(ctx) { alertCtx = ctx; },
+      use(role, id) { state.worker = {role,id}; alertWorkerReady(); },
+      confirm: confirmLegacyAlerts,
+      context() { return alertCtx; }
+    };
+  `),c);
+  if (ctx) c.browser.setContext(ctx);
+  return { ...c.browser, localStorage };
+}
+
+test('a separate Admin account does not make a worker browser shared in either sign-in order', () => {
+  for (const accounts of [[['admin','admin'],['worker','jon']],[['worker','jon'],['admin','admin']]]) {
+    const x = browserAlerts();
+    for (const account of accounts) x.use(...account);
+    assert.deepEqual(obj(x.context().workerIds), ['jon']);
+    assert.equal(x.context().shared, false);
+  }
+});
+
+test('second worker remains blocked across role switches, including a legacy approved crew login', () => {
+  const x = browserAlerts();
+  x.use('worker','jon');
+  x.use('admin','admin');
+  x.use('worker','crew');
+  x.use('worker','jon');
+  assert.equal(x.context().shared, true);
+  const y = browserAlerts({first:'admin', shared:true, stopped:[]});
+  y.localStorage.setItem('farm-jobs-device:crew','opaque');
+  y.use('admin','admin');
+  y.use('worker','jon');
+  y.confirm();
+  assert.equal(y.context().shared, true);
+});
+
+test('an old shared flag can be explicitly reset after Admin signs in, without touching other browser data', () => {
+  const x = browserAlerts({first:'admin', shared:true, stopped:[]});
+  x.localStorage.setItem('unrelated-checkoffs','keep');
+  x.use('worker','jon');
+  x.confirm();
+  assert.equal(x.context().shared,true);
+  x.use('admin','admin');
+  x.use('worker','jon');
+  x.confirm();
+  assert.equal(x.context().shared,false);
+  assert.deepEqual(obj(x.context().workerIds),['jon']);
+  assert.equal(x.localStorage.getItem('unrelated-checkoffs'),'keep');
+});
+
+test('unrecognized remembered accounts keep legacy recovery blocked', () => {
+  const x = browserAlerts({first:'unknown', shared:true, stopped:[]});
+  x.use('admin','admin');
+  x.use('worker','jon');
+  x.confirm();
+  assert.equal(x.context().shared,true);
+});

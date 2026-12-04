@@ -1475,7 +1475,7 @@
   }
 
   // This metadata is separate from saved check-offs and never clears the jobs queue.
-  var alertCtx = { first: '', shared: false, binding: null, stopped: [] };
+  var alertCtx = { workerIds: [], shared: false, binding: null, stopped: [] };
   var alertUi = { publicKey: '', checked: false, loading: false, ready: false, busy: false, message: '', jump: '' };
 
   function alertSupported() {
@@ -1532,30 +1532,120 @@
     return alertStopFlush;
   }
 
-  function knownSharedBrowser(workerId) {
+  var ALERT_WORKER_PREFIX = 'farm-jobs-alert-worker:';
+  function rememberAlertWorker(id) {
+    try { localStorage.setItem(ALERT_WORKER_PREFIX + encodeURIComponent(id), '1'); } catch (_) {}
+    if (!Array.isArray(alertCtx.workerIds)) {
+      var seen = alertCtx.observedWorkers || [];
+      if (seen.indexOf(id) === -1) {
+        alertCtx.observedWorkers = seen.concat(id);
+        saveAlertContext().catch(function () {});
+      }
+    }
+  }
+
+  function alertStoredAccounts(prefix) {
+    var ids = [];
     try {
-      var prefix = 'farm-jobs-device:';
-      var own = deviceKey(workerId);
       for (var i = 0; i < localStorage.length; i++) {
         var key = localStorage.key(i);
-        if (key && key.indexOf(prefix) === 0 && key !== own && localStorage.getItem(key)) return true;
+        if (key && key.indexOf(prefix) === 0 && localStorage.getItem(key)) {
+          ids.push(decodeURIComponent(key.slice(prefix.length)));
+        }
       }
     } catch (_) {}
-    return false;
+    return ids;
+  }
+
+  // Older previews stored one ID with no role and a sticky shared flag. Keep
+  // ambiguous histories blocked; an admin can confirm a legacy phone only
+  // after the roster rules out any other locally remembered worker.
+  function alertHistory(ctx, worker, roster, devices) {
+    var legacy = !Array.isArray(ctx.workerIds);
+    var ids = (legacy ? ctx.observedWorkers || [] : ctx.workerIds).concat(alertStoredAccounts(ALERT_WORKER_PREFIX));
+    var unknown = false;
+    (devices || []).concat(legacy && ctx.first ? [ctx.first] : []).forEach(function (id) {
+      if (id === worker) return;
+      var account = roster && roster.find(function (person) { return person.workerId === id; });
+      if (account && account.role === 'worker') ids.push(id);
+      else if (!account || account.role !== 'admin') unknown = true;
+    });
+    if (worker) ids.push(worker);
+    ids = ids.filter(function (id, index) { return ids.indexOf(id) === index; });
+    return {
+      legacy: legacy, ids: ids, unknown: unknown,
+      shared: ids.length > 1 || (!legacy && ctx.shared === true)
+    };
+  }
+
+  var alertRoster = null;
+  var alertRosterRequest = false;
+  function loadAlertRoster() {
+    if (alertRosterRequest || !state.online) return;
+    alertRosterRequest = true;
+    api({ action: 'signInWorkers' }).then(function (res) {
+      if (res.ok && Array.isArray(res.workers)) {
+        alertRoster = res.workers;
+        alertWorkerReady();
+        render();
+      }
+    }).catch(function () {}).finally(function () { alertRosterRequest = false; });
+  }
+
+  function confirmLegacyAlerts() {
+    if (!state.worker || state.worker.role !== 'worker' || !state.online || !alertRoster) return;
+    var history = alertHistory(alertCtx, state.worker.id, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    if (!history.legacy || !alertCtx.legacyAdmin || !alertCtx.shared || history.shared || history.unknown) return;
+    alertCtx.workerIds = history.ids;
+    delete alertCtx.first;
+    delete alertCtx.observedWorkers;
+    delete alertCtx.legacyAdmin;
+    alertCtx.shared = false;
+    saveAlertContext().catch(function () {});
+    alertWorkerReady();
+    render(true);
   }
 
   function alertWorkerReady() {
     if (!state.worker || !alertUi.ready) return;
     var id = state.worker.id;
-    if (!alertCtx.shared && ((alertCtx.first && alertCtx.first !== id) || knownSharedBrowser(id))) {
-      alertCtx.shared = true;
-      stopAlerts();
+    if (alertCtx.binding && alertCtx.binding.worker !== id) stopAlerts();
+    if (state.worker.role === 'admin') {
+      if (!Array.isArray(alertCtx.workerIds) && alertCtx.shared && !alertCtx.legacyAdmin) {
+        alertCtx.legacyAdmin = true;
+        saveAlertContext().catch(function () {});
+      }
+      return;
     }
-    if (!alertCtx.first) {
-      alertCtx.first = id;
+    if (state.worker.role !== 'worker') return;
+    rememberAlertWorker(id);
+    var devices = alertStoredAccounts('farm-jobs-device:');
+    var history = alertHistory(alertCtx, id, alertRoster, devices);
+    if (!alertRoster && (history.unknown || (history.legacy && alertCtx.shared))) loadAlertRoster();
+    if (history.shared || (!history.legacy && history.unknown)) {
+      // Block unresolved legacy device credentials until the roster arrives,
+      // but only mark new history permanently shared for known worker IDs.
+      if (history.shared && (history.legacy || !alertCtx.shared)) {
+        alertCtx.workerIds = history.ids;
+        alertCtx.shared = true;
+        delete alertCtx.first;
+        delete alertCtx.observedWorkers;
+        delete alertCtx.legacyAdmin;
+        stopAlerts();
+      }
+      return;
+    }
+    if (history.legacy) {
+      if (history.unknown || alertCtx.shared) return;
+      alertCtx.workerIds = history.ids;
+      alertCtx.shared = false;
+      delete alertCtx.first;
+      delete alertCtx.observedWorkers;
+      saveAlertContext().catch(function () {});
+    } else if (alertCtx.workerIds.length !== history.ids.length) {
+      alertCtx.workerIds = history.ids;
       saveAlertContext().catch(function () {});
     }
-    if (alertCtx.binding && alertCtx.binding.worker !== id) stopAlerts();
     if (alertUi.loading || alertUi.checked || !state.online || !alertSupported() ||
         !state.db || state.worker.role !== 'worker' || alertCtx.shared) return;
     alertUi.loading = true;
@@ -1574,8 +1664,14 @@
     return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
   }
 
+  function alertEligible(worker) {
+    var history = alertHistory(alertCtx, worker, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    return !history.shared && !history.unknown && !alertCtx.shared;
+  }
+
   function changeAlert(kind, enabled, personal) {
-    if (!state.online || !state.worker || !state.db || alertUi.busy || alertCtx.shared || !alertUi.publicKey) return;
+    if (!state.online || !state.worker || state.worker.role !== 'worker' || !state.db || alertUi.busy ||
+        !alertUi.publicKey || !alertEligible(state.worker.id)) return;
     var token = state.token, worker = state.worker.id, present = alertCtx.binding;
     if (enabled && !present && !personal) {
       alertUi.message = 'Confirm this is your personal device first.';
@@ -1617,12 +1713,12 @@
         return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: alertPublicKey(alertUi.publicKey) });
       });
     }).then(function (sub) {
-      if (state.token !== token || alertCtx.shared) return;
+      if (state.token !== token || !alertEligible(worker)) return;
       return api({ action: 'alertSave', token: token, install: next.install, stopKey: next.stopKey,
         personal: true, assignment: next.assignment, morning: next.morning, subscription: sub.toJSON() })
         .then(function (result) {
           if (!result.ok) throw new Error(result.error || 'Could not save alerts.');
-          if (state.token !== token || alertCtx.shared) {
+          if (state.token !== token || !alertEligible(worker)) {
             alertCtx.stopped.push({ install: next.install, stopKey: next.stopKey });
             return saveAlertContext().then(flushStoppedAlerts);
           }
@@ -1641,7 +1737,16 @@
   function alertsPanel() {
     if (!state.worker || state.worker.role !== 'worker' || !alertUi.ready) return null;
     var title = el('h3', { text: 'Alerts' });
-    if (alertCtx.shared) return el('section', { class: 'card' }, [title, el('p', { text: 'Alerts stay off on shared devices.' })]);
+    var history = alertHistory(alertCtx, state.worker.id, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    if (history.legacy && alertCtx.shared && !history.shared && !history.unknown && state.online && alertRoster) {
+      if (alertCtx.legacyAdmin) return el('section', { class: 'card' }, [title,
+        el('p', { text: 'An older preview marked this browser as shared. Confirm only if no other worker uses it.' }),
+        el('button', { class: 'secondary', type: 'button', text: 'Re-confirm my personal device', onClick: confirmLegacyAlerts })]);
+      return el('section', { class: 'card' }, [title,
+        el('p', { text: 'Alerts are off. If this is your personal phone, sign in as Admin once in this browser, then switch back to your worker account to re-confirm it.' })]);
+    }
+    if (alertCtx.shared || history.shared || history.unknown) return el('section', { class: 'card' }, [title,
+      el('p', { text: 'Alerts stay off on shared devices.' })]);
     if (!alertSupported() || !state.db) return el('section', { class: 'card' }, [title,
       el('p', { text: 'Alerts aren’t available in this browser. On iPhone or iPad, open Farm Jobs from your Home Screen.' })]);
     if (!alertUi.publicKey) return el('section', { class: 'card' }, [title,
@@ -1686,8 +1791,13 @@
       refreshJobs();
     });
     window.addEventListener('storage', function (event) {
-      if (event.key !== 'farm-jobs-alert-context' || !event.newValue) return;
-      try { alertCtx = JSON.parse(event.newValue); render(); } catch (_) {}
+      if (!event.key || !event.newValue) return;
+      if (event.key.indexOf(ALERT_WORKER_PREFIX) === 0) {
+        alertWorkerReady();
+        render();
+      } else if (event.key === 'farm-jobs-alert-context') {
+        try { alertCtx = JSON.parse(event.newValue); render(); } catch (_) {}
+      }
     });
     window.addEventListener('offline', function () {
       state.online = false;
