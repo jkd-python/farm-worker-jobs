@@ -156,6 +156,19 @@ Select one or more workers in the job form. In the Sheet, enter their worker IDs
 
 A weekly job is Monday 00:00 through Sunday, America/Chicago. A monthly job is the calendar month. Checking a job off covers one period: the period `NextDueDate` already points at. If that period is still in the future, the date does not move, so a second check-off in the same week or month does not skip a period. A missed job stays overdue, and one check-off advances it only one week or one month.
 
+## Release number and crew device approval
+
+Farm Jobs shows the version this browser is running at the bottom of every screen, even offline. When online it checks whether a newer release is available without forcing a refresh. Bump the version in `docs/index.html` (including asset versions) and `docs/sw.js` together; the release test checks consistency.
+
+Deploy the updated Apps Script API at the existing endpoint before publishing the updated web app. Device approval uses private Script Properties; it does not need a new sheet, Deere permission, or paid service. Existing name-only crew sign-in continues until an admin turns enforcement on. Admin sign-in stays PIN-based, including the ability to turn crew enforcement off.
+
+1. In **People**, open an active crew member and select **Issue one-time setup code**. Give it directly to that person. The code expires in 30 minutes, works once, and is replaced if you issue another for the same worker.
+2. On each phone, desktop browser, or shared shop computer, open the normal crew link, select the worker, and use **Approve this device**. Enter the code and a recognizable device name. For a shared computer, switch with **Not you?**; each worker needs their own approval in that browser.
+3. On **People**, enable **Require approved crew devices** once everyone has enrolled their usual devices. The server refuses to enable it until every active crew member has at least one approval. Additional devices and new crew members need a code after this point.
+4. To remove a lost or retired device, open its worker in **People**, and select **Revoke**. Revocation blocks that credential and its issued sessions on the next online request. It does not remotely wipe a phone or remove cached jobs while the device is offline.
+
+Approval identifies this app installation or browser profile, not the hardware. A different browser, cleared site data, or a new install may need another code. Use only the regular crew URL so the browser can find the same saved approval. Until enforcement is on, someone with a fresh browser can still use the existing name-only sign-in; use setup mode only during rollout. Never put enrollment codes or device credentials in GitHub or the spreadsheet.
+
 ## Section 10 acceptance checks
 
 Run against a test deployment with two crew accounts, two admin accounts, and jobs assigned to each crew member.

@@ -1,22 +1,28 @@
-var CACHE = 'farm-jobs-v10';
+var CACHE = 'farm-jobs-v1.5.1';
+var RELEASE = CACHE.slice('farm-jobs-v'.length);
+var VERSIONED = ['app.js', 'today.js', 'styles.css', 'config.js', 'version.js'];
 var FILES = [
   './index.html',
-  './app.js',
-  './today.js',
-  './styles.css',
-  './config.js',
   './manifest.json',
   './logo.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png'
-];
+].concat(VERSIONED.map(function (file) { return './' + file + '?v=' + RELEASE; }));
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(FILES.map(function (url) { return new Request(url, { cache: 'reload' }); }));
+      return cache.addAll(FILES.map(function (url) { return new Request(url, { cache: 'reload' }); })).then(function () {
+        return cache.match('./index.html');
+      }).then(function (response) {
+        if (!response) throw new Error('Farm Jobs shell was not cached');
+        return response.text();
+      }).then(function (html) {
+        var marker = html.match(/<meta name="farm-jobs-release" content="([0-9.]+)">/);
+        if (!marker || marker[1] !== RELEASE) throw new Error('Farm Jobs release files are not in sync yet');
+      });
     }).then(function () {
       return self.skipWaiting();
     })
@@ -27,7 +33,7 @@ self.addEventListener('activate', function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.filter(function (key) {
-        return key !== CACHE;
+        return key.indexOf('farm-jobs-v') === 0 && key !== CACHE;
       }).map(function (key) {
         return caches.delete(key);
       }));
@@ -43,32 +49,19 @@ self.addEventListener('fetch', function (event) {
   var url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).then(function (response) {
-        var copy = response.clone();
-        caches.open(CACHE).then(function (cache) {
-          cache.put('./index.html', copy);
-        });
-        return response;
-      }).catch(function () {
-        return caches.match('./index.html');
-      })
-    );
-    return;
-  }
+  var indexUrl = new URL('./index.html', self.registration.scope);
+  // Release discovery always goes to the network, never the offline shell.
+  if (url.pathname === indexUrl.pathname && url.searchParams.get('release-check') === '1') return;
 
+  // Keep the labeled HTML and script snapshot from the same installation.
+  // A worker update replaces the complete set instead of mixing versions.
+  var appPath = new URL(self.registration.scope).pathname;
+  var shell = request.mode === 'navigate' &&
+    (url.pathname === appPath || url.pathname === indexUrl.pathname);
   event.respondWith(
-    caches.match(request).then(function (cached) {
-      if (cached) return cached;
-      return fetch(request).then(function (response) {
-        if (response && response.ok) {
-          var copy = response.clone();
-          caches.open(CACHE).then(function (cache) {
-            cache.put(request, copy);
-          });
-        }
-        return response;
+    caches.open(CACHE).then(function (cache) {
+      return cache.match(shell ? indexUrl.href : request).then(function (cached) {
+        return cached || fetch(request);
       });
     })
   );

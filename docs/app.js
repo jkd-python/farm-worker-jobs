@@ -19,7 +19,14 @@
     picked: null,
     roster: null,
     rosterLoading: false,
-    rosterFailed: false
+    rosterFailed: false,
+    enrollment: false,
+    enrollmentLabel: '',
+    devices: null,
+    deviceLoading: false,
+    deviceError: '',
+    deviceBusy: false,
+    deviceCode: null
   };
 
   function apiUrl() {
@@ -236,6 +243,7 @@
 
   function screen(current) {
     if (!apiUrl()) return setupScreen();
+    if (state.enrollment && state.picked && state.picked.role === 'worker') return enrollmentScreen();
     if (!state.worker) return loginScreen();
     if (current.name === 'job') return jobScreen(current.id);
     if (current.name === 'upcoming') return homeScreen(true);
@@ -264,7 +272,36 @@
     }
   }
 
+  // Store credentials per person so the same browser can be shared safely.
+  // This identifies an approved app installation, not the physical hardware.
+  var volatileDeviceTokens = Object.create(null);
+
+  function deviceKey(workerId) {
+    return 'farm-jobs-device:' + encodeURIComponent(workerId);
+  }
+
+  function readDeviceToken(workerId) {
+    var key = deviceKey(workerId);
+    try { return localStorage.getItem(key) || volatileDeviceTokens[key] || ''; }
+    catch (err) { return volatileDeviceTokens[key] || ''; }
+  }
+
+  function saveDeviceToken(workerId, token) {
+    var key = deviceKey(workerId);
+    volatileDeviceTokens[key] = token;
+    try {
+      localStorage.setItem(key, token);
+      return true;
+    } catch (err) { return false; }
+  }
+
+  function approvalRequired(result) {
+    return result.code === 'DEVICE_APPROVAL_REQUIRED' || result.code === 'DEVICE_REVOKED';
+  }
+
   function rememberWorker(worker) {
+    state.enrollment = false;
+    state.enrollmentLabel = '';
     state.picked = { workerId: worker.workerId, name: worker.name, role: worker.role };
     try { localStorage.setItem('farm-jobs-worker', JSON.stringify(state.picked)); } catch (err) {}
     if (worker.role === 'admin') render(true);
@@ -272,6 +309,8 @@
   }
 
   function forgetWorker() {
+    state.enrollment = false;
+    state.enrollmentLabel = '';
     state.picked = null;
     state.roster = null;
     state.rosterFailed = false;
@@ -351,18 +390,86 @@
     signIn(event.target.elements.pin.value);
   }
 
-  function signIn(pin) {
-    if (state.busy || !state.picked) return;
+  function enrollmentScreen() {
+    return el('section', {}, [
+      el('h2', { text: 'Approve this device' }),
+      el('p', { text: 'For ' + state.picked.name + '. Ask an admin for a one-time setup code. This browser will remember the approval.' }),
+      !state.online ? el('p', { text: 'Connect to the internet to approve this device.' }) : null,
+      el('form', { onSubmit: function (event) {
+        event.preventDefault();
+        var fields = event.target.elements;
+        state.enrollmentLabel = fields.deviceLabel.value.trim();
+        var code = fields.enrollmentCode.value.trim();
+        if (!code || !state.enrollmentLabel) {
+          state.error = 'Enter the setup code and a name for this device.';
+          render(true);
+          return;
+        }
+        signIn('', code, state.enrollmentLabel);
+      } }, [
+        el('label', { htmlFor: 'enrollmentCode', text: 'One-time setup code' }),
+        el('input', { id: 'enrollmentCode', name: 'enrollmentCode', type: 'text',
+          autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: 'false',
+          maxlength: '128', required: 'required', disabled: state.busy }),
+        el('label', { htmlFor: 'deviceLabel', text: 'Device name (for example, Shop computer)' }),
+        el('input', { id: 'deviceLabel', name: 'deviceLabel', maxlength: '64', required: 'required',
+          value: state.enrollmentLabel, disabled: state.busy }),
+        el('button', { class: 'primary', type: 'submit', text: state.busy ? 'Approving…' : 'Approve device',
+          disabled: state.busy || !state.online })
+      ]),
+      el('button', { class: 'text-button', type: 'button', text: state.worker ? 'Back to my jobs' : 'Not you?',
+        disabled: state.busy, onClick: function () {
+          state.error = '';
+          if (!state.worker) { forgetWorker(); return; }
+          state.enrollment = false;
+          state.enrollmentLabel = '';
+          render(true);
+        } })
+    ]);
+  }
+
+  function signIn(pin, enrollmentCode, deviceLabel) {
+    if (state.busy || !state.picked || !state.online) return;
+    var picked = state.picked;
+    var approving = !!enrollmentCode;
     state.busy = true;
     state.error = '';
+    var request = { action: 'login', workerId: picked.workerId, pin: pin };
+    if (picked.role === 'worker') {
+      if (approving) {
+        request.enrollmentCode = enrollmentCode;
+        request.deviceLabel = deviceLabel;
+      } else {
+        var deviceToken = readDeviceToken(picked.workerId);
+        if (deviceToken) request.deviceToken = deviceToken;
+      }
+    }
+    // Remove the code from the screen during submission; never keep it in app state.
     render(true);
-    api({ action: 'login', workerId: state.picked.workerId, pin: pin }).then(function (result) {
+    api(request).then(function (result) {
       state.busy = false;
+      if (picked !== state.picked) { render(true); return; }
       if (!result.ok) {
-        state.error = result.error || 'Could not sign in';
+        if (approvalRequired(result) && picked.role === 'worker') {
+          // Keep a rejected credential until enrollment replaces it so reload
+          // cannot silently fall back to optional legacy sign-in.
+          state.enrollment = true;
+        }
+        state.error = result.error || (approving ? 'Could not approve this device. Ask an admin for a new code if yours expired.' : 'Could not sign in');
         render(true);
         return;
       }
+      if (approving && !result.deviceToken) {
+        state.error = 'This server cannot approve devices yet. Ask an admin to update the app server.';
+        render(true);
+        return;
+      }
+      if (picked.role === 'worker' && result.deviceToken) {
+        var saved = saveDeviceToken(picked.workerId, result.deviceToken);
+        state.notice = saved ? 'This device is approved.' : 'Approved for this session. This browser could not remember the approval.';
+      }
+      state.enrollment = false;
+      state.enrollmentLabel = '';
       state.token = result.token;
       state.worker = result.worker;
       if (!isAdmin() && location.hash.indexOf('#/admin/') === 0) location.hash = '#/';
@@ -371,9 +478,32 @@
       return saveSession().then(refreshJobs).then(flush);
     }).catch(function (err) {
       state.busy = false;
+      if (picked !== state.picked) { render(true); return; }
       state.error = err.message || 'Could not reach the server';
       render(true);
     });
+  }
+
+  function rejectSession(result) {
+    if (result.error !== 'Sign in again' && !approvalRequired(result)) return false;
+    state.token = '';
+    state.worker = null;
+    state.admin = null;
+    state.adminFailed = false;
+    state.devices = null;
+    state.deviceCode = null;
+    state.jobs = { items: [] };
+    state.notice = '';
+    saveSession();
+    idbSet('jobs', null);
+    if (state.picked && state.picked.role === 'worker') {
+      if (approvalRequired(result)) {
+        state.enrollment = true;
+        state.error = result.error || 'This device needs to be approved again.';
+      } else if (!state.enrollment) signIn('');
+    }
+    render(true);
+    return true;
   }
 
   function signOut() {
@@ -383,6 +513,11 @@
     state.workerFilter = '';
     state.admin = null;
     state.adminFailed = false;
+    state.enrollment = false;
+    state.enrollmentLabel = '';
+    state.devices = null;
+    state.deviceError = '';
+    state.deviceCode = null;
     state.notice = '';
     state.error = '';
     saveSession();
@@ -427,6 +562,12 @@
           el('div', {}, groups[section[0]].map(jobCard))
         ]);
       })) : el('p', { class: 'meta', text: upcoming ? 'No upcoming jobs.' : 'No jobs due in the next 7 days.' }),
+      !upcoming && state.online && state.worker && state.worker.role === 'worker' && state.picked && !readDeviceToken(state.worker.id)
+        ? el('button', { class: 'secondary', type: 'button', text: 'Approve this device', onClick: function () {
+          state.error = '';
+          state.enrollment = true;
+          render(true);
+        } }) : null,
       !upcoming && (groups.later.length || groups.serviceLater.length || groups.unscheduled.length)
         ? el('a', { class: 'tap', href: '#/upcoming', text: 'View all upcoming jobs' }) : null,
       el('button', { class: 'secondary', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
@@ -666,14 +807,8 @@
     return api({ action: 'myJobs', token: token }).then(function (result) {
       if (token !== state.token) return;
       if (!result.ok) {
-        if (result.error === 'Sign in again') {
-          state.token = '';
-          state.worker = null;
-          state.admin = null;
-          state.jobs = { items: [] };
-          saveSession();
-          if (state.picked && state.picked.role === 'worker') signIn('');
-        } else state.error = result.error || 'Could not load jobs';
+        if (rejectSession(result)) return;
+        state.error = result.error || 'Could not load jobs';
         render();
         return;
       }
@@ -684,7 +819,7 @@
   }
 
   function flush() {
-    if (!state.online || !state.token || !state.worker) {
+    if (!state.online || !state.token || !state.worker || state.enrollment) {
       updateBanner();
       return Promise.resolve();
     }
@@ -719,15 +854,9 @@
       photoBase64: item.photoBase64 || ''
     }).then(function (result) {
       if (!result.ok) {
-        if (result.error === 'Sign in again') {
+        if (result.error === 'Sign in again' || approvalRequired(result)) {
           if (token !== state.token) return drain();
-          state.token = '';
-          state.worker = null;
-          state.admin = null;
-          state.jobs = { items: [] };
-          saveSession();
-          if (state.picked && state.picked.role === 'worker') signIn('');
-          render(true);
+          rejectSession(result);
           return;
         }
         item.error = result.error || 'Could not save';
@@ -983,11 +1112,157 @@
     });
   }
 
+  function loadDevices() {
+    if (state.deviceLoading || state.devices || state.deviceError || !isAdmin() || !state.online) return;
+    var token = state.token;
+    state.deviceLoading = true;
+    api({ action: 'listDevices', token: token }).then(function (result) {
+      if (token !== state.token) return;
+      if (!result.ok) {
+        if (rejectSession(result)) return;
+        throw new Error(result.error === 'Unknown action'
+          ? 'Device approval will be available after the app server is updated.'
+          : result.error || 'Could not load devices.');
+      }
+      state.devices = { required: !!result.required, devices: result.devices || [] };
+    }).catch(function (err) {
+      if (token === state.token) state.deviceError = err.message || 'Could not load devices.';
+    }).finally(function () {
+      state.deviceLoading = false;
+      render();
+    });
+  }
+
+  function deviceAction(request, success) {
+    if (state.deviceBusy || !isAdmin() || !state.online) return;
+    var token = state.token;
+    state.deviceBusy = true;
+    state.error = '';
+    state.notice = '';
+    state.deviceCode = null;
+    request.token = token;
+    render(true);
+    api(request).then(function (result) {
+      if (token !== state.token) return;
+      if (!result.ok) {
+        if (rejectSession(result)) return;
+        throw new Error(result.error || 'Could not save device settings.');
+      }
+      success(result);
+    }).catch(function (err) {
+      if (token === state.token) state.error = err.message || 'Could not save device settings.';
+    }).finally(function () {
+      state.deviceBusy = false;
+      render(true);
+    });
+  }
+
+  function deviceDate(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+    }).format(date);
+  }
+
+  function deviceStatus() {
+    if (state.devices) return null;
+    loadDevices();
+    if (!state.deviceError) return el('p', { text: 'Loading device approval…' });
+    return el('div', {}, [
+      el('p', { text: state.deviceError }),
+      el('button', { class: 'secondary', type: 'button', text: 'Retry loading devices', onClick: function () {
+        state.deviceError = '';
+        render(true);
+      } })
+    ]);
+  }
+
+  function deviceSettings() {
+    var loading = deviceStatus();
+    if (loading) return el('section', {}, [el('h3', { text: 'Crew device approval' }), loading]);
+    var required = state.devices.required;
+    return el('section', {}, [
+      el('h3', { text: 'Crew device approval' }),
+      el('p', { text: required
+        ? 'On. Crew members need an approved browser or app installation. Admins still use their PIN.'
+        : 'Off. Open a crew member below to issue a setup code. Have everyone approve their browser or app installation before requiring approval.' }),
+      el('div', { class: 'row-actions' }, [
+        el('button', { class: 'secondary', type: 'button', disabled: state.deviceBusy,
+          text: required ? 'Turn off required device approval' : 'Require approved crew devices', onClick: function () {
+            if (!window.confirm(required
+              ? 'Allow crew to sign in without an approved device?'
+              : 'Require approval on every crew phone and computer? Each worker needs at least one approved device. Admin PIN sign-in is unchanged.')) return;
+            deviceAction({ action: 'setDeviceApproval', required: !required }, function (result) {
+              state.devices.required = typeof result.required === 'boolean' ? result.required : !required;
+              state.notice = state.devices.required ? 'Crew device approval is now required.' : 'Crew device approval is optional.';
+            });
+          } }),
+        el('button', { class: 'text-button', type: 'button', text: 'Refresh devices', disabled: state.deviceBusy,
+          onClick: function () {
+            state.devices = null;
+            state.deviceError = '';
+            render(true);
+          } })
+      ])
+    ]);
+  }
+
+  function workerDevices(worker) {
+    var loading = deviceStatus();
+    if (loading) return el('section', {}, [el('h3', { text: 'Approved devices' }), loading]);
+    var devices = state.devices.devices.filter(function (device) { return device.workerId === worker.workerId; });
+    var code = state.deviceCode && state.deviceCode.workerId === worker.workerId ? state.deviceCode : null;
+    return el('section', {}, [
+      el('h3', { text: 'Approved devices' }),
+      el('button', { class: 'text-button', type: 'button', text: 'Refresh approved devices', disabled: state.deviceBusy,
+        onClick: function () {
+          state.devices = null;
+          state.deviceError = '';
+          state.deviceCode = null;
+          render(true);
+        } }),
+      devices.length ? el('ul', {}, devices.map(function (device) {
+        var approved = deviceDate(device.createdAt);
+        return el('li', {}, [
+          el('span', { text: (device.label || 'Unnamed device') + (approved ? ' · Approved ' + approved : '') }),
+          el('button', { class: 'text-button', type: 'button', text: 'Revoke', disabled: state.deviceBusy,
+            'aria-label': 'Revoke ' + (device.label || 'unnamed device'), onClick: function () {
+              if (!window.confirm('Revoke ' + (device.label || 'this device') + ' for ' + worker.name + '? It will need a new code to regain access.')) return;
+              deviceAction({ action: 'revokeDevice', deviceId: device.deviceId }, function () {
+                state.devices.devices = state.devices.devices.filter(function (entry) { return entry.deviceId !== device.deviceId; });
+                state.notice = 'Device revoked.';
+              });
+            } })
+        ]);
+      })) : el('p', { text: 'No approved devices yet.' }),
+      worker.active ? el('button', { class: 'secondary', type: 'button', text: 'Issue one-time setup code', disabled: state.deviceBusy,
+        onClick: function () {
+          deviceAction({ action: 'issueDeviceCode', workerId: worker.workerId }, function (result) {
+            var current = route();
+            if (current.name !== 'editPerson' || current.id !== worker.workerId) return;
+            state.deviceCode = { workerId: worker.workerId, code: result.code, expiresAt: result.expiresAt };
+          });
+        } }) : null,
+      code ? el('div', { class: 'notice', 'aria-live': 'polite' }, [
+        el('strong', { text: code.code }),
+        el('p', { text: 'Give this code privately to ' + worker.name + '. It can be used once.' +
+          (code.expiresAt ? ' Expires ' + deviceDate(code.expiresAt) + '.' : '') }),
+        el('button', { class: 'text-button', type: 'button', text: 'Hide code', onClick: function () {
+          state.deviceCode = null;
+          render(true);
+        } })
+      ]) : null
+    ]);
+  }
+
   function peopleScreen() {
     var hold = needAdmin();
     if (hold) return el('section', {}, [hold]);
     return el('section', {}, [
       el('h2', { text: 'People' }),
+      deviceSettings(),
       el('a', { class: 'tap', href: '#/admin/person/new', text: 'Add a person' }),
       el('div', {}, state.admin.workers.map(function (worker) {
         return el('a', { class: 'card', href: '#/admin/person/' + encodeURIComponent(worker.workerId) }, [
@@ -1036,6 +1311,7 @@
         el('button', { class: 'primary', type: 'submit', text: 'Save person' }),
         id && worker.role === 'admin' ? el('button', { class: 'secondary', type: 'button', text: 'Clear PIN delay', onClick: function () { clearLock(id); } }) : null
       ]),
+      id && worker.role === 'worker' ? workerDevices(worker) : null,
       id && id !== state.worker.id ? deleteControl('worker', worker.name,
         { action: 'deleteWorker', workerId: worker.workerId }, '#/admin/people') : null
     ]);
@@ -1190,6 +1466,7 @@
     state.picked = loadPicked();
     registerSw();
     window.addEventListener('hashchange', function () {
+      state.deviceCode = null;
       if (!state.keepNotice) state.notice = '';
       state.keepNotice = false;
       state.error = '';
@@ -1197,7 +1474,12 @@
     });
     window.addEventListener('online', function () {
       state.online = true;
-      if (!state.worker) { state.rosterFailed = false; render(true); }
+      if (!state.worker) {
+        state.rosterFailed = false;
+        if (state.picked && state.picked.role === 'worker' && !state.enrollment) signIn('');
+        render(true);
+      }
+      else if (state.enrollment) render(true);
       flush();
       refreshJobs();
     });

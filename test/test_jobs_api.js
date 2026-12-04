@@ -44,10 +44,14 @@ function fixture() {
       if (!row._sheetRow) tabs[tab].push(target);
     }),
     sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1) }),
+    PropertiesService: { getScriptProperties: () => ({
+      getProperties: () => ({}), deleteProperty() {}
+    }) },
     SpreadsheetApp: { flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Devices.js'), 'utf8'), context);
   // Tokens stand in for authenticated worker IDs. Production auth is outside this fixture.
   context.requireWorker_ = body => tabs.Workers.find(worker => worker.WorkerID === body.token);
   return {
