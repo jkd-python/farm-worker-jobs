@@ -231,3 +231,11 @@ Production notification setup is deliberately **not** in the normal website depl
 Dispatch claims each batch once. If the browser push provider fails, the batch is not resent late and may be missed. This is an optional reminder, not the job record. A provider marking an endpoint gone causes its registration to be removed.
 
 With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
+
+### v1.6.3 evening admin summary
+
+This is a follow-up to the worker notification rollout. It extends the same backend, private scheduled push Worker, and personal-device settings; it does not set up another Worker or turn alerts on. Admins can opt in under Jobs. The 6:30 p.m. Central digest uses the previous cutoff (exclusive) through the current cutoff (inclusive). A check-off just after cutoff belongs to the next regular window, independent of the admin overview's calendar-week selector. Missed delivery retains the pending window for the following cutoff, never a same-evening retry. Lock screens show counts only; tapping opens a private admin detail for the last provider-accepted digest on that opted-in installation. Provider acceptance is not a guarantee the phone displayed it. An acknowledgement lost after a successful provider send can cause a subsequent digest to include the same counts.
+
+Current overdue and blocked work is deduplicated by job; unchanged overdue or blocked work doesn't buzz every day. The Blocked state is included only when that backend is available. No expansion to email or SMS. Signing out, switching workers on a shared browser, changing the admin PIN, or removing the subscription prevents future alerts from the old registration; previously displayed OS notifications cannot be retracted remotely.
+
+Stage after the worker notification path is configured, using generated staging keys and test subscriptions. Deploy the updated Apps Script and scheduled Worker before publishing the UI. Test an admin and crew account, permitted and rejected notification permissions, the cutoff on both sides, no-change and block-clear days, overlapping overdue/blocked jobs when supported, a failed delivery with carryover, and the signed-out and expired-PIN scenarios. No production settings or secrets are changed by this PR.

@@ -23,7 +23,7 @@ function fixture() {
     Date: Clock, console, DEVICE_PREFIX:'device:', Recurrence,
     PropertiesService:{ getScriptProperties:() => ({
       getProperty:k=>cfg.get(k)??null, setProperty:(k,v)=>cfg.set(k,v),
-      getProperties:()=>Object.fromEntries(cfg), deleteProperty:k=>cfg.delete(k)
+      getProperties:()=>Object.fromEntries(cfg), deleteProperty:k=>cfg.delete(k), setProperties: o=>Object.entries(o).forEach(([k,v])=>cfg.set(k,v))
     }) },
     Utilities:{ newBlob:payload=>({getDataAsString:()=>payload}), base64DecodeWebSafe:token=>token.replace(/=+$/, '') === 'bound' ? 'a|worker|expiry|'+device+'|signature' : 'a|worker|expiry|signature',
       formatDate:(value,zone,fmt) => {
@@ -35,6 +35,7 @@ function fixture() {
     readColumns_:()=>({rows:[worker]}), allJobViews_:()=>data.jobs||[], deviceRequired_:()=>required
   });
   vm.runInContext(readFileSync(join(__dirname,'../apps-script/Alerts.js'),'utf8'),c);
+  vm.runInContext(readFileSync(join(__dirname,'../apps-script/Digest.js'),'utf8'),c);
   return {c,cfg,data,device,id,key,sub,skip:n=>{now+=n*60000;}, require:() => {required=true;},
     save:opts=>c.alertSave_({token:'legacy',install:id,stopKey:key,personal:true,subscription:sub,assignment:true,morning:true,...opts}),
     batch:()=>c.alertBatch_({secret:'s'.repeat(32)}).deliveries };

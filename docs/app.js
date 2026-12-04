@@ -13,6 +13,7 @@
     flushing: null,
     busy: false,
     admin: null,
+    digest: null,
     adminLoading: false,
     adminFailed: false,
     previewUrl: '',
@@ -65,6 +66,7 @@
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'upcoming') return { name: 'upcoming' };
     if (parts[0] === 'job' && parts[1]) return { name: 'job', id: decodeURIComponent(parts[1]) };
+    if (parts[0] === 'admin' && parts[1] === 'digest') return { name: 'adminDigest' };
     if (parts[0] === 'admin' && parts[1] === 'jobs') return { name: 'adminJobs' };
     if (parts[0] === 'admin' && parts[1] === 'job') {
       return { name: 'editJob', id: parts[2] && parts[2] !== 'new' ? decodeURIComponent(parts[2]) : '' };
@@ -251,6 +253,7 @@
     if (!state.worker) return loginScreen();
     if (current.name === 'job') return jobScreen(current.id);
     if (current.name === 'upcoming') return homeScreen(true);
+    if (current.name === 'adminDigest') return eveningDigestScreen();
     if (current.name === 'adminJobs') return adminJobsScreen();
     if (current.name === 'editJob') return editJobScreen(current.id);
     if (current.name === 'people') return peopleScreen();
@@ -495,6 +498,7 @@
     alertUi.publicKey = '';
     alertUi.checked = false;
     state.token = '';
+    state.digest = null;
     state.worker = null;
     state.admin = null;
     state.adminFailed = false;
@@ -519,6 +523,7 @@
     alertUi.publicKey = '';
     alertUi.checked = false;
     state.token = '';
+    state.digest = null;
     state.worker = null;
     state.jobs = { items: [] };
     state.workerFilter = '';
@@ -953,6 +958,7 @@
     state.admin.workers.forEach(function (worker) { workers[worker.workerId] = worker.name; });
     return el('section', {}, [
       el('h2', { text: 'Jobs' }),
+      alertsPanel(true),
       el('a', { class: 'tap', href: '#/admin/job/new', text: 'Add a job' }),
       el('div', {}, state.admin.jobs.map(function (job) {
         var names = assignedIds(job).map(function (id) { return workers[id]; }).filter(Boolean);
@@ -1476,7 +1482,7 @@
 
   // This metadata is separate from saved check-offs and never clears the jobs queue.
   var alertCtx = { first: '', shared: false, binding: null, stopped: [] };
-  var alertUi = { publicKey: '', checked: false, loading: false, ready: false, busy: false, message: '', jump: '' };
+  var alertUi = { publicKey: '', eveningAvailable: false, checked: false, loading: false, ready: false, busy: false, message: '', jump: '' };
 
   function alertSupported() {
     return typeof Notification !== 'undefined' && typeof PushManager !== 'undefined' &&
@@ -1557,11 +1563,11 @@
     }
     if (alertCtx.binding && alertCtx.binding.worker !== id) stopAlerts();
     if (alertUi.loading || alertUi.checked || !state.online || !alertSupported() ||
-        !state.db || state.worker.role !== 'worker' || alertCtx.shared) return;
+        !state.db || alertCtx.shared) return;
     alertUi.loading = true;
     var currentToken = state.token;
     api({ action: 'alertInfo', token: currentToken }).then(function (res) {
-      if (res.ok && state.token === currentToken) { alertUi.publicKey = res.publicKey || ''; alertUi.checked = true; }
+      if (res.ok && state.token === currentToken) { alertUi.publicKey = res.publicKey || ''; alertUi.eveningAvailable = res.evening === true; alertUi.checked = true; }
     }).catch(function () {}).finally(function () {
       alertUi.loading = false;
       render();
@@ -1583,9 +1589,9 @@
       return;
     }
     var next = Object.assign({ worker: worker, install: alertRandom(), stopKey: alertRandom() + alertRandom(),
-      assignment: false, morning: false }, present || {});
+      assignment: false, morning: false, evening: false }, present || {});
     next[kind] = enabled;
-    if (!next.assignment && !next.morning) {
+    if (!next.assignment && !next.morning && !next.evening) {
       stopAlerts();
       alertUi.message = 'Alerts are off.';
       render(true);
@@ -1619,7 +1625,7 @@
     }).then(function (sub) {
       if (state.token !== token || alertCtx.shared) return;
       return api({ action: 'alertSave', token: token, install: next.install, stopKey: next.stopKey,
-        personal: true, assignment: next.assignment, morning: next.morning, subscription: sub.toJSON() })
+        personal: true, assignment: next.assignment, morning: next.morning, evening: next.evening, subscription: sub.toJSON() })
         .then(function (result) {
           if (!result.ok) throw new Error(result.error || 'Could not save alerts.');
           if (state.token !== token || alertCtx.shared) {
@@ -1638,8 +1644,8 @@
     });
   }
 
-  function alertsPanel() {
-    if (!state.worker || state.worker.role !== 'worker' || !alertUi.ready) return null;
+  function alertsPanel(admin) {
+    if (!state.worker || !!admin !== !!isAdmin() || !alertUi.ready) return null;
     var title = el('h3', { text: 'Alerts' });
     if (alertCtx.shared) return el('section', { class: 'card' }, [title, el('p', { text: 'Alerts stay off on shared devices.' })]);
     if (!alertSupported() || !state.db) return el('section', { class: 'card' }, [title,
@@ -1656,8 +1662,72 @@
     }
     return el('section', { class: 'card', 'aria-label': 'Alerts' }, [
       title, binding.install ? null : el('label', {}, [confirmation, ' This is my personal device']),
-      toggle('assignment', 'New assignment'), toggle('morning', 'Morning summary (6:30 a.m. Central)'),
+      admin ? (alertUi.eveningAvailable ? toggle('evening', 'Evening summary (6:30 p.m. Central)') :
+        el('p', { text:'Evening reminders aren’t available on this server yet.' })) : toggle('assignment', 'New assignment'),
+      !admin ? toggle('morning', 'Morning summary (6:30 a.m. Central)') : null,
+      admin && binding.evening ? el('a', { class:'tap', href:'#/admin/digest', text:'View evening summary' }) : null,
       el('p', { class: 'meta', role: 'status', text: alertUi.message || (state.online ? 'Alerts show counts, not job names.' : 'Go online to change alerts.') })
+    ]);
+  }
+
+  function loadEveningDigest(binding) {
+    var token = state.token;
+    state.digest = { token: token, loading: true, summary: null, error: '' };
+    var load = state.digest;
+    api({ action: 'digestView', install: binding.install, stopKey: binding.stopKey, token: token }).then(function (res) {
+      if (token !== state.token || load !== state.digest) return;
+      load.loading = false;
+      if (!res.ok) {
+        if (rejectSession(res)) return;
+        load.error = res.error || 'Could not load the evening summary.';
+      } else load.summary = res.summary || null;
+      render();
+    }).catch(function () {
+      if (token !== state.token || load !== state.digest) return;
+      load.loading = false;
+      load.error = 'Could not load the evening summary.';
+      render();
+    });
+  }
+
+  function eveningDigestScreen() {
+    if (!isAdmin()) return el('p', { text: 'Admin sign-in required.' });
+    if (!state.online) return el('p', { text: 'Connect to see the admin summary.' });
+    if (!alertUi.ready) return el('p', { text: 'Opening the evening summary…' });
+    var binding = alertCtx.binding;
+    if (!binding || binding.worker !== state.worker.id || !binding.evening || alertCtx.shared) {
+      return el('section', {}, [el('h2', { text: 'Evening summary' }),
+        el('p', { text:'Evening reminders are off on this device.' }),
+        el('a', { class:'tap', href:'#/admin/jobs', text:'Back to Jobs' })]);
+    }
+    if (!state.digest || state.digest.token !== state.token || state.digest.install !== binding.install) {
+      loadEveningDigest(binding);
+      state.digest.install = binding.install;
+    }
+    var v = state.digest, summary = v.summary;
+    return el('section', {}, [
+      el('h2', { text: 'Evening summary' }),
+      el('a', { class:'tap', href:'#/admin/jobs', text:'Back to Jobs' }),
+      v.loading ? el('p', { role:'status', text:'Loading the evening summary…' }) : null,
+      v.error ? el('p', { class:'error', role:'status', text:v.error }) : null,
+      !v.loading && !v.error && !summary ? el('p', { text:'No delivered summary for this device yet.' }) : null,
+      summary ? el('div', {}, [
+        el('p', { class:'meta', text:'Completed after ' + summary.from + ' through ' + summary.to }),
+        el('h3', { text: summary.completions.length + ' completed' }),
+        el('ul', {}, summary.completions.map(function (row) {
+          return el('li', { text: [row.title || 'Job', row.time].filter(Boolean).join(' · ') });
+        })),
+        el('h3', { text: summary.attention.length + ' need attention' }),
+        el('p', { class:'meta', text:'Snapshot at ' + summary.to }),
+        el('ul', {}, summary.attention.map(function (row) {
+          var tags = [row.overdue ? 'Overdue' : '', row.blocked ? 'Blocked' : ''].filter(Boolean);
+          return el('li', { text: (row.title || 'Job') + ' · ' + tags.join(' · ') });
+        })),
+        summary.cleared ? el('p', { text:summary.cleared + (summary.cleared === 1 ? ' block cleared' : ' blocks cleared') }) : null
+      ]) : null,
+      el('button', { class:'secondary', type:'button', text:'Refresh', disabled:v.loading, onClick:function () {
+        loadEveningDigest(binding); state.digest.install = binding.install; render(true);
+      } })
     ]);
   }
 
@@ -1666,6 +1736,7 @@
     registerSw();
     window.addEventListener('hashchange', function () {
       alertUi.jump = '';
+      if (route().name === 'adminDigest') state.digest = null;
       state.deviceCode = null;
       if (!state.keepNotice) state.notice = '';
       state.keepNotice = false;

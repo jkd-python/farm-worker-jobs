@@ -1,4 +1,4 @@
-var CACHE = 'farm-jobs-v1.6.0';
+var CACHE = 'farm-jobs-v1.6.3';
 var RELEASE = CACHE.slice('farm-jobs-v'.length);
 var VERSIONED = ['app.js', 'today.js', 'styles.css', 'config.js', 'version.js'];
 var SHELL_URL = self.registration.scope;
@@ -80,17 +80,23 @@ function readAlertBinding() {
       var db = open.result;
       try {
         var tx = db.transaction('kv', 'readonly');
-        var req = tx.objectStore('kv').get('alerts');
-        req.onsuccess = function () { var v = req.result; resolve(v && !v.shared ? v.binding : null); };
-        req.onerror = function () { resolve(null); };
-        tx.oncomplete = tx.onabort = function () { db.close(); };
+        var store = tx.objectStore('kv');
+        var req = store.get('alerts'), signedIn = store.get('session');
+        tx.oncomplete = function () {
+          var v = req.result, session = signedIn.result;
+          var usable = v && !v.shared && v.binding && session && session.worker &&
+            session.worker.id === v.binding.worker && (!v.binding.evening || session.worker.role === 'admin');
+          resolve(usable ? v.binding : null);
+          db.close();
+        };
+        tx.onabort = tx.onerror = function () { resolve(null); db.close(); };
       } catch (_) { db.close(); resolve(null); }
     };
   });
 }
 function alertValid(data, binding) {
   return data && binding && /^[a-f0-9]{32}$/.test(data.install || '') && binding.install === data.install &&
-    (data.kind === 'assignment' || data.kind === 'morning') && binding[data.kind] === true;
+    (data.kind === 'assignment' || data.kind === 'morning' || data.kind === 'evening') && binding[data.kind] === true;
 }
 self.addEventListener('push', function (event) {
   var data;
@@ -100,6 +106,15 @@ self.addEventListener('push', function (event) {
     var singular = data.count === 1;
     var body = data.kind === 'assignment' ? data.count + (singular ? ' new job' : ' new jobs') :
       data.count + (singular ? ' job due today' : ' jobs due today');
+    if (data.kind === 'evening') {
+      if (![data.completed, data.attention, data.cleared].every(function (n) { return Number.isSafeInteger(n) && n >= 0; })) return;
+      var nums = [];
+      if (data.completed) nums.push(data.completed + ' completed');
+      if (data.attention) nums.push(data.attention === 1 ? '1 needs attention' : data.attention + ' need attention');
+      if (!nums.length && data.cleared) nums.push(data.cleared === 1 ? '1 block cleared' : data.cleared + ' blocks cleared');
+      if (!nums.length) return;
+      body = nums.join(', ');
+    }
     return self.registration.showNotification('Farm Jobs', {
       body: body, icon: new URL('icons/icon-192.png', SHELL_URL).href,
       tag: 'farm-jobs-' + data.kind, data: { install: data.install, kind: data.kind, job: data.job || '' }
@@ -114,6 +129,7 @@ self.addEventListener('notificationclick', function (event) {
     if (alertValid(data, binding)) {
       if (data.kind === 'assignment' && /^[A-Za-z0-9_-]{1,80}$/.test(data.job)) fragment = '#/job/' + data.job;
       else if (data.kind === 'morning') fragment = '#/due-today';
+      else if (data.kind === 'evening') fragment = '#/admin/digest';
     }
     var target = new URL(fragment, SHELL_URL).href;
     return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
