@@ -231,3 +231,14 @@ Production notification setup is deliberately **not** in the normal website depl
 Dispatch claims each batch once. If the browser push provider fails, the batch is not resent late and may be missed. This is an optional reminder, not the job record. A provider marking an endpoint gone causes its registration to be removed.
 
 With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
+
+### Notification rollback
+
+Before enabling notifications, record the last known-good `jobs` website deployment and Apps Script version for the existing `/exec` URL. Record the intended sender Worker and cron, but never copy key or secret values into the release notes. Make sure the operator can restore both previous versions and pause the sender independently.
+
+1. **Stop new pushes first.** Disable the production cron trigger on the separate `farm-jobs-push` Worker. Confirm there are no new scheduled invocations before restoring other components. A send already in progress or accepted by the provider may still arrive; a displayed notification cannot be recalled.
+2. **If the issue is alerts only, leave the normal job app running.** With the sender off, confirm My jobs and check-offs still work. Do not clear browser storage, remove subscriptions in bulk, restore the Sheet from backup, or rotate keys simply to pause alerts.
+3. **If the app release itself must roll back, restore the previous compatible pair.** Restore the last known-good `jobs` website deployment, then point the existing Apps Script web deployment back to its previous version without changing its `/exec` URL. Keep the sender off. This restores the app code, not the Sheet or worker data. If the website is Git-connected, confirm its deployment settings before publishing anything that might overwrite the restored version.
+4. **Verify recovery.** Check the live version, sign-in, My jobs, API health and preservation of existing or queued offline check-offs on an authorized test device. Do not clear browser data to force an update. Confirm that the sender remains paused. Reconcile any current assignments or pending reminders before any separately approved re-enable; don't replay old alerts as if they were new.
+
+Separately approve the production Apps Script version change, production notification configuration, and the sender deployment/cron. Do not consider failed alerts retried or delivered: **My jobs is the source of truth**.
