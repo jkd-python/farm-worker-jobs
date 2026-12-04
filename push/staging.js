@@ -29,7 +29,7 @@ export default {
       if (body.length > 16000) return new Response('Too large for staging', {status:413});
       const data = JSON.parse(body);
       if (['alertBatch','alertPrune','sync','requestSync','setSyncStatus'].includes(data.action)) return new Response('Not available', {status:403});
-      const res = await fetch(env.APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body});
+      const res = await fetch(env.APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...data,stagingKey:env.ALERT_DISPATCH_SECRET})});
       return new Response(res.body,{status:res.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
     }
     return env.ASSETS.fetch(req);

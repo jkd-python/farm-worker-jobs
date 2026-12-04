@@ -1,0 +1,8 @@
+{
+  "name": "farm-jobs-push-staging",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}
