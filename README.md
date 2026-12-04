@@ -216,3 +216,11 @@ Run `setup` on the existing Apps Script project and deploy a new version at its 
 - **29–32:** Confirm the Today groups and date/location sort, overdue contrast, empty text, and an offline reload. Sign in as admin and try All workers and an individual worker.
 - **33–36:** Try creating an hours job without a machine or a positive interval. Verify due-soon and due thresholds against a synced machine. Check off the job, confirm the completion’s hours and the new baseline, and edit the latest completion hours as admin. For a machine without a reading, verify the unavailable label and enter hours manually as admin at check-off.
 - **37–38:** Verify the read-only sync locally on the box with existing access, the Workers free plan, and the brand on the Today and hours-job screens.
+
+### v1.6.1 blocked-job reports
+
+Crew can report **Can’t do it** on an open assigned job. It remains open and keeps its due date; the block is visible to every current assignee. The reporter or an admin can clear it. On reassignment the active block follows the occurrence. Weekly and monthly blocks expire with the Chicago calendar period; engine-hour blocks survive date and hour edits until a new check-off or an explicit clear. No push alert is sent for a blocker.
+
+The app saves reports and clears to the existing offline queue. If another worker already blocked the job, keep the first active reason; preserve the later report in admin history. If a queued report reaches a completed, deleted, superseded or reassigned job, keep its reason in the history without changing the job. The reporter sees the outcome when it syncs. Clearing an old block does not touch a newer block.
+
+For rollout, deploy the updated Apps Script to the existing web app before publishing the frontend. No manual spreadsheet migration is required: the first accepted report creates the private JobBlocks tab. In staging, test online and offline reports, reconnect after another assignee completes the job, restart the app to verify the sync notice persists, clear as reporter or admin, and test a Chicago week rollover and an engine-hour check-off. Do not change the spreadsheet's sharing.
