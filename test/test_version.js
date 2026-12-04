@@ -1,0 +1,144 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const docs = path.join(__dirname, '../docs');
+const html = fs.readFileSync(path.join(docs, 'index.html'), 'utf8');
+const versionJs = fs.readFileSync(path.join(docs, 'version.js'), 'utf8');
+const sw = fs.readFileSync(path.join(docs, 'sw.js'), 'utf8');
+const release = html.match(/<meta name="farm-jobs-release" content="([0-9.]+)">/)[1];
+const scope = 'https://farm.test/farm-worker-jobs/';
+
+function setupWorker(versionHtml = html) {
+  const listeners = {};
+  const requested = [];
+  const deleted = [];
+  const cached = [];
+  let activated = false;
+  const data = { text: async () => versionHtml };
+  const cache = {
+    addAll: async (requests) => requested.push(...requests),
+    match: async (request) => {
+      const href = String(request.url || request);
+      cached.push(href);
+      if (href === './index.html' || href === scope + 'index.html') return data;
+    }
+  };
+  const self = {
+    location: new URL(scope + 'sw.js'),
+    registration: { scope },
+    addEventListener: (event, fn) => { listeners[event] = fn; },
+    skipWaiting: () => { activated = true; },
+    clients: { claim: async () => {} }
+  };
+  const caches = {
+    open: async () => cache,
+    keys: async () => ['another-site', 'farm-jobs-v10', 'farm-jobs-v' + release],
+    delete: async name => deleted.push(name)
+  };
+  vm.runInNewContext(sw, {
+    URL, self, caches,
+    Request: class { constructor(url, opts) { this.url = url; this.cache = opts.cache; } },
+    fetch: async () => { throw new Error('offline'); }
+  });
+  return {
+    requested, deleted, cached,
+    didActivate: () => activated,
+    lifecycle(event) {
+      let result;
+      listeners[event]({ waitUntil(promise) { result = promise; } });
+      return result;
+    },
+    getRequest(url, mode = 'cors') {
+      let result;
+      listeners.fetch({ request: { method: 'GET', url, mode }, respondWith(promise) { result = promise; } });
+      return result;
+    },
+  };
+}
+
+test('offline shell labels its own release and precaches matching versioned resources', async () => {
+  assert.match(html, new RegExp('<small>Farm Jobs v' + release.replaceAll('.', '\\.') + '</small>'));
+  const worker = setupWorker();
+  await worker.lifecycle('install');
+  assert.equal(worker.didActivate(), true);
+  const requests = worker.requested.map(x => x.url);
+  for (const name of ['app.js', 'today.js', 'config.js', 'styles.css', 'version.js']) {
+    assert.ok(html.includes('="' + name + '?v=' + release + '"'), name);
+    assert.ok(requests.includes('./' + name + '?v=' + release), name);
+  }
+  assert.ok(worker.requested.every(x => x.cache === 'reload'));
+  const shell = await worker.getRequest(scope, 'navigate');
+  assert.equal(await shell.text(), html);
+  assert.equal(worker.getRequest(scope + 'index.html?release-check=1'), undefined, 'latest release must bypass the cache');
+  await worker.lifecycle('activate');
+  assert.deepEqual(worker.deleted, ['farm-jobs-v10']);
+});
+
+test('mismatched server HTML cannot activate a release', async () => {
+  const worker = setupWorker(html.replace(release, '0.0.1'));
+  await assert.rejects(worker.lifecycle('install'), /not in sync/);
+  assert.equal(worker.didActivate(), false);
+});
+
+function setupPage(remote) {
+  const status = { hidden: true, textContent: '' };
+  const listeners = {};
+  const fetches = [];
+  let updateRequests = 0;
+  const navigator = {
+    onLine: false,
+    serviceWorker: {
+      getRegistration: async () => ({ update: async () => { updateRequests++; } })
+    }
+  };
+  const document = {
+    baseURI: scope,
+    querySelector: () => ({ content: release }),
+    getElementById: () => status,
+    addEventListener: (name, handler) => { listeners[name] = handler; }
+  };
+  vm.runInNewContext(versionJs, {
+    URL, navigator, document,
+    window: { addEventListener: (name, handler) => { listeners[name] = handler; } },
+    DOMParser: class {
+      parseFromString(value) { return { querySelector: () => value ? { content: value } : null }; }
+    },
+    fetch: async (url, options) => {
+      fetches.push([url, options.cache]);
+      return { ok: true, text: async () => remote };
+    }
+  });
+  return { navigator, status, listeners, fetches, updateRequests: () => updateRequests };
+}
+
+test('latest release notice activates when online and never replaces the running label', async () => {
+  const major = Number(release.split('.')[0]);
+  const next = (major + 1) + '.0.0';
+  const page = setupPage(next);
+  assert.equal(page.fetches.length, 0);
+  assert.equal(page.status.hidden, true);
+  page.navigator.onLine = true;
+  page.listeners.online();
+  await new Promise(setImmediate);
+  assert.deepEqual(page.fetches, [[scope + 'index.html?release-check=1', 'no-store']]);
+  assert.equal(page.status.hidden, false);
+  assert.ok(page.status.textContent.includes('Update available (v' + next + ')'));
+  assert.equal(page.updateRequests(), 1);
+  page.navigator.onLine = false;
+  page.listeners.offline();
+  assert.equal(page.status.hidden, true);
+});
+
+test('same, older, and invalid release markers do not show an update', async () => {
+  for (const marker of [release, '0.0.0', 'not a version', null]) {
+    const page = setupPage(marker);
+    page.navigator.onLine = true;
+    page.listeners.online();
+    await new Promise(setImmediate);
+    assert.equal(page.status.hidden, true);
+    assert.equal(page.updateRequests(), 0);
+  }
+});

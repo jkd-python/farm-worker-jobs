@@ -32,6 +32,10 @@ function handle_(body) {
   var action = String(body.action || '');
   if (action === 'signInWorkers') return signInWorkers_();
   if (action === 'login') return login_(body);
+  if (action === 'listDevices') return listDevices_(body);
+  if (action === 'issueDeviceCode') return issueDeviceCode_(body);
+  if (action === 'revokeDevice') return revokeDevice_(body);
+  if (action === 'setDeviceApproval') return setDeviceApproval_(body);
   if (action === 'clearLock') return clearLock_(body);
   if (action === 'myJobs') return myJobs_(body);
   if (action === 'editCompletionHours') return editCompletionHours_(body);
@@ -105,15 +109,16 @@ function hmacHex_(text, secret) {
   return out;
 }
 
-function signToken_(worker) {
+function signToken_(worker, deviceId) {
   var exp = Date.now() + TOKEN_MS;
   var payload = String(worker.WorkerID) + '|' + String(worker.Role || '').toLowerCase() + '|' + exp;
+  if (deviceId) payload += '|' + deviceId;
   var sig = hmacHex_(payload + '|' + (String(worker.Role).toLowerCase() === 'admin' ? worker.PinHash || '' : ''), ensureAppSecret_());
   return Utilities.base64EncodeWebSafe(payload + '|' + sig).replace(/=+$/, '');
 }
 
 function verifyToken_(token) {
-  if (!token) return null;
+  if (typeof token !== 'string' || !token || token.length > 1024) return null;
   var raw;
   try {
     var padded = String(token);
@@ -123,19 +128,31 @@ function verifyToken_(token) {
     return null;
   }
   var parts = raw.split('|');
-  if (parts.length !== 4) return null;
-  var payload = parts[0] + '|' + parts[1] + '|' + parts[2];
+  if (parts.length !== 4 && parts.length !== 5) return null;
+  var deviceId = parts.length === 5 ? parts[3] : '';
+  var payload = parts.slice(0, -1).join('|');
   if (!(Number(parts[2]) > Date.now())) return null;
   var worker = findWorker_(parts[0]);
   if (!worker || !Recurrence.isActiveValue(worker.Active) || Recurrence.isActiveValue(worker.Deleted)) return null;
   var role = String(worker.Role || '').toLowerCase();
   if (role !== parts[1]) return null;
   var expected = hmacHex_(payload + '|' + (role === 'admin' ? worker.PinHash || '' : ''), ensureAppSecret_());
-  if (expected.length !== parts[3].length) return null;
-  var diff = 0;
-  for (var i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ parts[3].charCodeAt(i);
-  if (diff !== 0) return null;
+  if (!sameSecret_(expected, parts[parts.length - 1])) return null;
+  if (parts.length === 5) {
+    if (role !== 'worker' || !/^[a-f0-9]{32}$/.test(deviceId)) return null;
+    var device = deviceRecord_(DEVICE_PREFIX + deviceId);
+    if (!device || device.workerId !== parts[0]) return null;
+  } else if (role === 'worker' && deviceRequired_()) {
+    return null;
+  }
   return worker;
+}
+
+function sameSecret_(expected, actual) {
+  if (typeof actual !== 'string' || expected.length !== actual.length) return false;
+  var diff = 0;
+  for (var i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
+  return diff === 0;
 }
 
 function requireWorker_(body) {
@@ -265,7 +282,7 @@ function login_(body) {
       return { ok: false, error: 'That account is unavailable' };
     }
     if (String(worker.Role || '').toLowerCase() !== 'admin') {
-      return { ok: true, token: signToken_(worker), worker: publicWorker_(worker) };
+      return crewDeviceLogin_(worker, body);
     }
     var gate = PinLock.check({ [workerId]: { fails: Number(worker.FailedCount) || 0, lockedUntil: Number(worker.LockedUntil) || 0 } }, workerId, now);
     if (!gate.ok) return { ok: false, error: gate.error };
@@ -496,6 +513,9 @@ function saveWorker_(body) {
       row.FailedCount = '';
       row.LockedUntil = '';
     }
+    if (String(row.Role).toLowerCase() === 'worker' && (role !== 'worker' || active !== 'TRUE')) {
+      clearWorkerDevices_(requestedId);
+    }
     row.Role = role;
     row.Active = active;
     writeColumns_('Workers', [row], HEADERS.Workers);
@@ -526,6 +546,7 @@ function deleteWorker_(body) {
 
     removeWorkerAssignments_(new Set([id]), assignee);
     preserveCompletionNames_(null, [target]);
+    clearWorkerDevices_(id);
     SpreadsheetApp.flush();
     sheet_('Workers').deleteRow(target._sheetRow);
     return { ok: true };
