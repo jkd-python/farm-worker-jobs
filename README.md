@@ -216,3 +216,11 @@ Run `setup` on the existing Apps Script project and deploy a new version at its 
 - **29–32:** Confirm the Today groups and date/location sort, overdue contrast, empty text, and an offline reload. Sign in as admin and try All workers and an individual worker.
 - **33–36:** Try creating an hours job without a machine or a positive interval. Verify due-soon and due thresholds against a synced machine. Check off the job, confirm the completion’s hours and the new baseline, and edit the latest completion hours as admin. For a machine without a reading, verify the unavailable label and enter hours manually as admin at check-off.
 - **37–38:** Verify the read-only sync locally on the box with existing access, the Workers free plan, and the brand on the Today and hours-job screens.
+
+### v1.6.2 admin overview and completion CSV
+
+The admin Jobs screen separates **Now** (active open jobs, with overdue and supported blocker counts as subsets) from **Completed** (this week, last week, or a custom inclusive range). Ranges use recorded completion timestamps in America/Chicago. They don't change the current job counts. The Blocked filter only appears when the blocked-job backend is available.
+
+The CSV uses the chosen dates and the recorded check-off worker, with Central time and the agreed visible columns only. No IDs, photo links, or unavailable label placeholders are exported. For new check-offs after setup, Field and Equipment display names are captured at completion; older records fall back to the linked job's current display names where available. Free-text cells are neutralized for spreadsheet formulas.
+
+Deploy updated Apps Script to the existing web app before making the frontend live. Run `setupCompletionOverview` on the bound spreadsheet before publishing; it safely appends the three completion snapshot columns without changing access or deleting existing data. Test the week boundaries, a custom range, CSV output, and an admin-versus-crew sign-in in staging before deployment.

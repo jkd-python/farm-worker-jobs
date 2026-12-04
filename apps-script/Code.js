@@ -49,6 +49,7 @@ function handle_(body) {
   if (action === 'saveDisplayName') return saveDisplayName_(body);
   if (action === 'lists') return lists_(body);
   if (action === 'completions') return completions_(body);
+  if (action === 'completionOverview') return completionOverview_(body);
   if (action === 'requestSync') return requestSync_(body);
   if (action === 'syncStatus') return syncStatus_(body);
   if (action === 'syncUpsert') return syncUpsert_(body);
@@ -1035,6 +1036,7 @@ function complete_(body) {
       ScheduledAfter: nextDue,
       JobFrequency: frequency
     };
+    Object.assign(entry, overviewCompletionNames_(job));
     writeColumns_('Completions', [entry], HEADERS.Completions);
     reconcileSchedule_(job, entry);
     return { ok: true, completionId: completionId, photoLink: photoLink, nextDueDate: nextDue };
