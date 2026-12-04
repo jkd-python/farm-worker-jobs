@@ -16,5 +16,14 @@
     "crons": [
       "* * * * *"
     ]
+  },
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  },
+  "vars": {
+    "PUSH_DIAGNOSTICS": "1"
   }
 }

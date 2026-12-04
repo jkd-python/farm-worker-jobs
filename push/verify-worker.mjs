@@ -47,3 +47,33 @@ assert.ok(called[1][1].headers.Authorization.startsWith('vapid '));
 assert.ok(called[1][1].body instanceof Uint8Array);
 assert.deepEqual(JSON.parse(called[2][1].body).expired,[{install,endpointHash}]);
 console.log('Dispatcher encrypted the alert, rejected an unsupported host, refused a redirect, and pruned a gone endpoint.');
+
+const diagnostics=[];
+const originalInfo=console.info;
+try {
+  console.info=(event,detail)=>diagnostics.push([event,JSON.parse(detail)]);
+  const enabled={...env,PUSH_DIAGNOSTICS:'1'};
+  await dispatch(enabled, async (url)=>url===env.APPS_SCRIPT_URL
+    ? Response.json({ok:true,deliveries:[{install,endpointHash,kind:'assignment',count:1,sub:valid}]})
+    : new Response(null,{status:201}));
+  await dispatch(enabled, async ()=>Response.json({ok:true,deliveries:[]}));
+  const row={install,endpointHash,kind:'assignment',count:1,sub:valid};
+  const originalDiagnosticWarn=console.warn;
+  try {
+    console.warn=()=>{};
+    await dispatch(enabled, async (url)=>url===env.APPS_SCRIPT_URL
+      ? Response.json({ok:true,deliveries:[row]}) : new Response(null,{status:403}));
+    await dispatch(enabled, async (url)=> {
+      if (url===env.APPS_SCRIPT_URL) return Response.json({ok:true,deliveries:[row]});
+      throw new DOMException('synthetic timeout','TimeoutError');
+    });
+    await dispatch(env, async ()=>Response.json({ok:true,deliveries:[]}));
+  } finally { console.warn=originalDiagnosticWarn; }
+} finally { console.info=originalInfo; }
+assert.equal(diagnostics.length,4);
+assert.deepEqual(diagnostics[0],['Farm Jobs push dispatch',{phase:'complete',candidates:1,eligible:1,attempted:1,accepted:1,rejected:0,expired:0,exceptions:0,statuses:{201:1}}]);
+assert.deepEqual(diagnostics[1][1],{phase:'complete',candidates:0,eligible:0,attempted:0,accepted:0,rejected:0,expired:0,exceptions:0,statuses:{}});
+assert.deepEqual(diagnostics[2][1],{phase:'complete',candidates:1,eligible:1,attempted:1,accepted:0,rejected:1,expired:0,exceptions:0,statuses:{403:1}});
+assert.deepEqual(diagnostics[3][1],{phase:'complete',candidates:1,eligible:1,attempted:1,accepted:0,rejected:0,expired:0,exceptions:1,statuses:{}});
+assert.ok(!JSON.stringify(diagnostics).includes(valid.endpoint));
+assert.ok(!JSON.stringify(diagnostics).includes(install));
