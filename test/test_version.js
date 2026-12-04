@@ -11,19 +11,19 @@ const sw = fs.readFileSync(path.join(docs, 'sw.js'), 'utf8');
 const release = html.match(/<meta name="farm-jobs-release" content="([0-9.]+)">/)[1];
 const scope = 'https://farm.test/farm-worker-jobs/';
 
-function setupWorker(versionHtml = html) {
+function setupWorker(versionHtml = html, redirected = false) {
   const listeners = {};
   const requested = [];
   const deleted = [];
   const cached = [];
   let activated = false;
-  const data = { text: async () => versionHtml };
+  const data = { redirected, text: async () => versionHtml };
   const cache = {
     addAll: async (requests) => requested.push(...requests),
     match: async (request) => {
       const href = String(request.url || request);
       cached.push(href);
-      if (href === './index.html' || href === scope + 'index.html') return data;
+      if (href === scope) return data;
     }
   };
   const self = {
@@ -40,7 +40,7 @@ function setupWorker(versionHtml = html) {
   };
   vm.runInNewContext(sw, {
     URL, self, caches,
-    Request: class { constructor(url, opts) { this.url = url; this.cache = opts.cache; } },
+    Request: class { constructor(url, opts) { this.url = url; this.cache = opts.cache; this.redirect = opts.redirect; } },
     fetch: async () => { throw new Error('offline'); }
   });
   return {
@@ -69,12 +69,23 @@ test('offline shell labels its own release and precaches matching versioned reso
     assert.ok(html.includes('="' + name + '?v=' + release + '"'), name);
     assert.ok(requests.includes('./' + name + '?v=' + release), name);
   }
-  assert.ok(worker.requested.every(x => x.cache === 'reload'));
+  assert.ok(worker.requested.every(x => x.cache === 'reload' && x.redirect === 'error'));
+  assert.ok(requests.includes(scope));
+  assert.ok(!requests.includes('./index.html'), 'Cloudflare redirects index.html');
   const shell = await worker.getRequest(scope, 'navigate');
   assert.equal(await shell.text(), html);
+  assert.equal(await (await worker.getRequest(scope + 'index.html', 'navigate')).text(), html);
+  assert.equal(worker.getRequest(scope + '?release-check=1'), undefined, 'canonical release check must reach the network');
   assert.equal(worker.getRequest(scope + 'index.html?release-check=1'), undefined, 'latest release must bypass the cache');
   await worker.lifecycle('activate');
   assert.deepEqual(worker.deleted, ['farm-jobs-v10']);
+});
+
+test('a redirected cached shell cannot activate or be served to a navigation', async () => {
+  const worker = setupWorker(html, true);
+  await assert.rejects(worker.lifecycle('install'), /direct cached shell/);
+  assert.equal(worker.didActivate(), false);
+  await assert.rejects(worker.getRequest(scope, 'navigate'), /offline/);
 });
 
 test('mismatched server HTML cannot activate a release', async () => {
@@ -123,7 +134,7 @@ test('latest release notice activates when online and never replaces the running
   page.navigator.onLine = true;
   page.listeners.online();
   await new Promise(setImmediate);
-  assert.deepEqual(page.fetches, [[scope + 'index.html?release-check=1', 'no-store']]);
+  assert.deepEqual(page.fetches, [[scope + '?release-check=1', 'no-store']]);
   assert.equal(page.status.hidden, false);
   assert.ok(page.status.textContent.includes('Update available (v' + next + ')'));
   assert.equal(page.updateRequests(), 1);

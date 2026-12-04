@@ -1,8 +1,9 @@
-var CACHE = 'farm-jobs-v1.5.1';
+var CACHE = 'farm-jobs-v1.5.2';
 var RELEASE = CACHE.slice('farm-jobs-v'.length);
 var VERSIONED = ['app.js', 'today.js', 'styles.css', 'config.js', 'version.js'];
+var SHELL_URL = self.registration.scope;
 var FILES = [
-  './index.html',
+  SHELL_URL,
   './manifest.json',
   './logo.png',
   './icons/icon-192.png',
@@ -14,10 +15,10 @@ var FILES = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(FILES.map(function (url) { return new Request(url, { cache: 'reload' }); })).then(function () {
-        return cache.match('./index.html');
+      return cache.addAll(FILES.map(function (url) { return new Request(url, { cache: 'reload', redirect: 'error' }); })).then(function () {
+        return cache.match(SHELL_URL);
       }).then(function (response) {
-        if (!response) throw new Error('Farm Jobs shell was not cached');
+        if (!response || response.redirected) throw new Error('Farm Jobs needs a direct cached shell');
         return response.text();
       }).then(function (html) {
         var marker = html.match(/<meta name="farm-jobs-release" content="([0-9.]+)">/);
@@ -50,18 +51,18 @@ self.addEventListener('fetch', function (event) {
   if (url.origin !== self.location.origin) return;
 
   var indexUrl = new URL('./index.html', self.registration.scope);
-  // Release discovery always goes to the network, never the offline shell.
-  if (url.pathname === indexUrl.pathname && url.searchParams.get('release-check') === '1') return;
+  var appPath = new URL(SHELL_URL).pathname;
+  var shellPath = url.pathname === appPath || url.pathname === indexUrl.pathname;
+  // Keep both the current and previous release-check URLs network-only.
+  if (shellPath && url.searchParams.get('release-check') === '1') return;
 
   // Keep the labeled HTML and script snapshot from the same installation.
   // A worker update replaces the complete set instead of mixing versions.
-  var appPath = new URL(self.registration.scope).pathname;
-  var shell = request.mode === 'navigate' &&
-    (url.pathname === appPath || url.pathname === indexUrl.pathname);
+  var shell = request.mode === 'navigate' && shellPath;
   event.respondWith(
     caches.open(CACHE).then(function (cache) {
-      return cache.match(shell ? indexUrl.href : request).then(function (cached) {
-        return cached || fetch(request);
+      return cache.match(shell ? SHELL_URL : request).then(function (cached) {
+        return cached && (!shell || !cached.redirected) ? cached : fetch(request);
       });
     })
   );

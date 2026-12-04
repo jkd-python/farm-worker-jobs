@@ -5,7 +5,7 @@
   if (!activeMeta || !status || typeof fetch !== 'function') return;
   var active = parseVersion(activeMeta.content);
   if (!active) return;
-  var releaseUrl = new URL('index.html', document.baseURI);
+  var releaseUrl = new URL('./', document.baseURI);
   releaseUrl.searchParams.set('release-check', '1');
   var checking = false;
 
