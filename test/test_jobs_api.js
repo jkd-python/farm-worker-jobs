@@ -46,7 +46,7 @@ function fixture() {
     }),
     sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1) }),
     PropertiesService: { getScriptProperties: () => ({
-      getProperties: () => ({}), deleteProperty() {}
+      getProperty: () => null, getProperties: () => ({}), deleteProperty() {}
     }) },
     SpreadsheetApp: { flush() {}, getActiveSpreadsheet: () => ({getSheetByName: name => tabs[name] ? {} : null}) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
@@ -56,6 +56,7 @@ function fixture() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Blocks.js'), 'utf8'), context);
   context.ensureAppSecret_ = () => 'test-signing-key';
   context.hmacHex_ = (value, key) => require('node:crypto').createHmac('sha256', key).update(value).digest('hex');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Alerts.js"), "utf8"), context);
   // Tokens stand in for authenticated worker IDs. Production auth is outside this fixture.
   context.requireWorker_ = body => tabs.Workers.find(worker => worker.WorkerID === body.token);
   return {

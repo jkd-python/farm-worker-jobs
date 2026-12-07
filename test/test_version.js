@@ -153,3 +153,34 @@ test('same, older, and invalid release markers do not show an update', async () 
     assert.equal(page.updateRequests(), 0);
   }
 });
+
+test('service worker shows count-only alerts and ignores a signed-out worker', async () => {
+  const listeners = {}, shown = [], opened = [];
+  const self = {
+    registration: { scope, showNotification: async (title, details) => shown.push([title, details]) },
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    clients: { matchAll: async () => [], openWindow: async url => { opened.push(url); } }
+  };
+  const c = vm.createContext({ URL, self });
+  vm.runInContext(sw,c);
+  let binding = { install:'a'.repeat(32), assignment:true, morning:true };
+  c.readAlertBinding = async () => binding;
+  function fire(name, fields) {
+    let ran;
+    listeners[name]({ ...fields, waitUntil: promise => { ran = promise; } });
+    return ran;
+  }
+  const payload = { install: binding.install, kind:'assignment', count:1, job:'j_abc', title:'Private job name' };
+  await fire('push',{data:{json:()=>payload}});
+  assert.equal(shown[0][0],'Farm Jobs');
+  assert.equal(shown[0][1].body,'1 new job');
+  assert.equal(JSON.stringify(shown).includes('Private job name'),false);
+  const notification = { close() {}, data:shown[0][1].data };
+  await fire('notificationclick',{notification});
+  assert.equal(opened[0],scope+'#/job/j_abc');
+  binding = null;
+  await fire('push',{data:{json:()=>payload}});
+  assert.equal(shown.length,1);
+  await fire('notificationclick',{notification});
+  assert.equal(opened[1],scope+'#/');
+});

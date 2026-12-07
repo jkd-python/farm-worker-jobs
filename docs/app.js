@@ -65,6 +65,7 @@
     var parts = location.hash.replace(/^#/, '').split('/').filter(Boolean);
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'upcoming') return { name: 'upcoming' };
+    if (parts[0] === 'settings' && parts.length === 1) return { name: 'settings' };
     if (parts[0] === 'job' && parts[1]) return { name: 'job', id: decodeURIComponent(parts[1]) };
     if (parts[0] === 'admin' && parts[1] === 'jobs') return { name: 'adminJobs' };
     if (parts[0] === 'admin' && parts[1] === 'job') {
@@ -207,6 +208,10 @@
       if (!isAdmin()) current = { name: 'home' };
     }
     root.appendChild(shell(current));
+    if (location.hash === '#/due-today' && alertUi.jump !== location.hash) {
+      var dueGroup = document.querySelector('.today-section.today');
+      if (dueGroup && dueGroup.scrollIntoView) { alertUi.jump = location.hash; dueGroup.scrollIntoView(); }
+    }
     var pin = document.querySelector('input[name="pin"]');
     if (pin) pin.focus();
   }
@@ -234,6 +239,7 @@
         nav.push(el('a', { href: '#/admin/people', text: 'People' }));
         nav.push(el('a', { href: '#/admin/lists', text: 'Lists' }));
       }
+      nav.push(el('a', { href: '#/settings', text: 'Settings', 'aria-current': current.name === 'settings' ? 'page' : null }));
       nav.push(el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: function () { forgetWorker(); signOut(); } }));
     }
     return el('header', {}, [
@@ -251,12 +257,23 @@
     if (!state.worker) return loginScreen();
     if (current.name === 'job') return jobScreen(current.id);
     if (current.name === 'upcoming') return homeScreen(true);
+    if (current.name === 'settings') return settingsScreen();
     if (current.name === 'adminJobs') return adminJobsScreen();
     if (current.name === 'editJob') return editJobScreen(current.id);
     if (current.name === 'people') return peopleScreen();
     if (current.name === 'editPerson') return editPersonScreen(current.id);
     if (current.name === 'lists') return listsScreen();
     return homeScreen();
+  }
+
+  function settingsScreen() {
+    return el('div', {}, [
+      el('h2', { text: 'Settings' }),
+      isAdmin() ? el('section', { class: 'card' }, [
+        el('h3', { text: 'Alerts' }),
+        el('p', { class: 'meta', text: 'To manage alerts, sign in as a worker on your personal device.' })
+      ]) : alertsPanel()
+    ]);
   }
 
   function setupScreen() {
@@ -476,6 +493,7 @@
       state.enrollmentLabel = '';
       state.token = result.token;
       state.worker = result.worker;
+      alertWorkerReady();
       if (!isAdmin() && location.hash.indexOf('#/admin/') === 0) location.hash = '#/';
       if (state.jobs.workerId !== state.worker.id) state.jobs = { items: [] };
       render(true);
@@ -490,6 +508,9 @@
 
   function rejectSession(result) {
     if (result.error !== 'Sign in again' && !approvalRequired(result)) return false;
+    stopAlerts();
+    alertUi.publicKey = '';
+    alertUi.checked = false;
     state.token = '';
     state.worker = null;
     state.admin = null;
@@ -511,6 +532,9 @@
   }
 
   function signOut() {
+    stopAlerts();
+    alertUi.publicKey = '';
+    alertUi.checked = false;
     state.token = '';
     state.worker = null;
     state.jobs = { items: [] };
@@ -1574,10 +1598,303 @@
     });
   }
 
+  // This metadata is separate from saved check-offs and never clears the jobs queue.
+  var alertCtx = { workerIds: [], shared: false, binding: null, stopped: [] };
+  var alertUi = { publicKey: '', checked: false, loading: false, ready: false, busy: false, message: '', jump: '' };
+
+  function alertSupported() {
+    return typeof Notification !== 'undefined' && typeof PushManager !== 'undefined' &&
+      !!navigator.serviceWorker && !!(window.crypto && window.crypto.getRandomValues);
+  }
+
+  function alertRandom() {
+    return Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (n) {
+      return n.toString(16).padStart(2, '0');
+    }).join('');
+  }
+
+  function saveAlertContext() {
+    // A worker switch also takes effect in other open copies of the application.
+    try { localStorage.setItem('farm-jobs-alert-context', JSON.stringify(alertCtx)); } catch (_) {}
+    return idbSet('alerts', alertCtx);
+  }
+
+  var alertUnsubscribing = Promise.resolve();
+  function stopAlerts() {
+    var old = alertCtx.binding;
+    alertCtx.binding = null;
+    if (old) {
+      alertCtx.stopped = (alertCtx.stopped || []).concat([{ install: old.install, stopKey: old.stopKey }]);
+      if (navigator.serviceWorker) {
+        alertUnsubscribing = navigator.serviceWorker.getRegistration().then(function (reg) {
+          if (!reg) return;
+          if (reg.getNotifications) reg.getNotifications().then(function (notes) {
+            notes.filter(function (n) { return n.data && n.data.install === old.install; })
+              .forEach(function (n) { n.close(); });
+          }).catch(function () {});
+          return reg.pushManager && reg.pushManager.getSubscription().then(function (sub) {
+            if (sub && !alertCtx.binding) return sub.unsubscribe();
+          });
+        }).catch(function () {});
+      }
+    }
+    saveAlertContext().then(flushStoppedAlerts).catch(function () {});
+  }
+
+  var alertStopFlush = null;
+  function flushStoppedAlerts() {
+    if (alertStopFlush || !state.online || !alertCtx.stopped.length) return alertStopFlush;
+    var stop = alertCtx.stopped[0];
+    alertStopFlush = api(Object.assign({ action: 'alertStop' }, stop)).then(function (response) {
+      if (!response.ok) return;
+      alertCtx.stopped = alertCtx.stopped.filter(function (entry) { return entry.install !== stop.install; });
+      return saveAlertContext().then(function () {
+        alertStopFlush = null;
+        return flushStoppedAlerts();
+      });
+    }).catch(function () {}).finally(function () { alertStopFlush = null; });
+    return alertStopFlush;
+  }
+
+  var ALERT_WORKER_PREFIX = 'farm-jobs-alert-worker:';
+  function rememberAlertWorker(id) {
+    try { localStorage.setItem(ALERT_WORKER_PREFIX + encodeURIComponent(id), '1'); } catch (_) {}
+    if (!Array.isArray(alertCtx.workerIds)) {
+      var seen = alertCtx.observedWorkers || [];
+      if (seen.indexOf(id) === -1) {
+        alertCtx.observedWorkers = seen.concat(id);
+        saveAlertContext().catch(function () {});
+      }
+    }
+  }
+
+  function alertStoredAccounts(prefix) {
+    var ids = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (key && key.indexOf(prefix) === 0 && localStorage.getItem(key)) {
+          ids.push(decodeURIComponent(key.slice(prefix.length)));
+        }
+      }
+    } catch (_) {}
+    return ids;
+  }
+
+  // Older previews stored one ID with no role and a sticky shared flag. Keep
+  // ambiguous histories blocked; an admin can confirm a legacy phone only
+  // after the roster rules out any other locally remembered worker.
+  function alertHistory(ctx, worker, roster, devices) {
+    var legacy = !Array.isArray(ctx.workerIds);
+    var ids = (legacy ? ctx.observedWorkers || [] : ctx.workerIds).concat(alertStoredAccounts(ALERT_WORKER_PREFIX));
+    var unknown = false;
+    (devices || []).concat(legacy && ctx.first ? [ctx.first] : []).forEach(function (id) {
+      if (id === worker) return;
+      var account = roster && roster.find(function (person) { return person.workerId === id; });
+      if (account && account.role === 'worker') ids.push(id);
+      else if (!account || account.role !== 'admin') unknown = true;
+    });
+    if (worker) ids.push(worker);
+    ids = ids.filter(function (id, index) { return ids.indexOf(id) === index; });
+    return {
+      legacy: legacy, ids: ids, unknown: unknown,
+      shared: ids.length > 1 || (!legacy && ctx.shared === true)
+    };
+  }
+
+  var alertRoster = null;
+  var alertRosterRequest = false;
+  function loadAlertRoster() {
+    if (alertRosterRequest || !state.online) return;
+    alertRosterRequest = true;
+    api({ action: 'signInWorkers' }).then(function (res) {
+      if (res.ok && Array.isArray(res.workers)) {
+        alertRoster = res.workers;
+        alertWorkerReady();
+        render();
+      }
+    }).catch(function () {}).finally(function () { alertRosterRequest = false; });
+  }
+
+  function confirmLegacyAlerts() {
+    if (!state.worker || state.worker.role !== 'worker' || !state.online || !alertRoster) return;
+    var history = alertHistory(alertCtx, state.worker.id, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    if (!history.legacy || !alertCtx.legacyAdmin || !alertCtx.shared || history.shared || history.unknown) return;
+    alertCtx.workerIds = history.ids;
+    delete alertCtx.first;
+    delete alertCtx.observedWorkers;
+    delete alertCtx.legacyAdmin;
+    alertCtx.shared = false;
+    saveAlertContext().catch(function () {});
+    alertWorkerReady();
+    render(true);
+  }
+
+  function alertWorkerReady() {
+    if (!state.worker || !alertUi.ready) return;
+    var id = state.worker.id;
+    if (alertCtx.binding && alertCtx.binding.worker !== id) stopAlerts();
+    if (state.worker.role === 'admin') {
+      if (!Array.isArray(alertCtx.workerIds) && alertCtx.shared && !alertCtx.legacyAdmin) {
+        alertCtx.legacyAdmin = true;
+        saveAlertContext().catch(function () {});
+      }
+      return;
+    }
+    if (state.worker.role !== 'worker') return;
+    rememberAlertWorker(id);
+    var devices = alertStoredAccounts('farm-jobs-device:');
+    var history = alertHistory(alertCtx, id, alertRoster, devices);
+    if (!alertRoster && (history.unknown || (history.legacy && alertCtx.shared))) loadAlertRoster();
+    if (history.shared || (!history.legacy && history.unknown)) {
+      // Block unresolved legacy device credentials until the roster arrives,
+      // but only mark new history permanently shared for known worker IDs.
+      if (history.shared && (history.legacy || !alertCtx.shared)) {
+        alertCtx.workerIds = history.ids;
+        alertCtx.shared = true;
+        delete alertCtx.first;
+        delete alertCtx.observedWorkers;
+        delete alertCtx.legacyAdmin;
+        stopAlerts();
+      }
+      return;
+    }
+    if (history.legacy) {
+      if (history.unknown || alertCtx.shared) return;
+      alertCtx.workerIds = history.ids;
+      alertCtx.shared = false;
+      delete alertCtx.first;
+      delete alertCtx.observedWorkers;
+      saveAlertContext().catch(function () {});
+    } else if (alertCtx.workerIds.length !== history.ids.length) {
+      alertCtx.workerIds = history.ids;
+      saveAlertContext().catch(function () {});
+    }
+    if (alertUi.loading || alertUi.checked || !state.online || !alertSupported() ||
+        !state.db || state.worker.role !== 'worker' || alertCtx.shared) return;
+    alertUi.loading = true;
+    var currentToken = state.token;
+    api({ action: 'alertInfo', token: currentToken }).then(function (res) {
+      if (res.ok && state.token === currentToken) { alertUi.publicKey = res.publicKey || ''; alertUi.checked = true; }
+    }).catch(function () {}).finally(function () {
+      alertUi.loading = false;
+      render();
+    });
+  }
+
+  function alertPublicKey(value) {
+    var text = value.replace(/-/g, '+').replace(/_/g, '/');
+    while (text.length % 4) text += '=';
+    return Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
+  }
+
+  function alertEligible(worker) {
+    var history = alertHistory(alertCtx, worker, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    return !history.shared && !history.unknown && !alertCtx.shared;
+  }
+
+  function changeAlert(kind, enabled, personal) {
+    if (!state.online || !state.worker || state.worker.role !== 'worker' || !state.db || alertUi.busy ||
+        !alertUi.publicKey || !alertEligible(state.worker.id)) return;
+    var token = state.token, worker = state.worker.id, present = alertCtx.binding;
+    if (enabled && !present && !personal) {
+      alertUi.message = 'Confirm this is your personal device first.';
+      render(true);
+      return;
+    }
+    var next = Object.assign({ worker: worker, install: alertRandom(), stopKey: alertRandom() + alertRandom(),
+      assignment: false, morning: false }, present || {});
+    next[kind] = enabled;
+    if (!next.assignment && !next.morning) {
+      stopAlerts();
+      alertUi.message = 'Alerts are off.';
+      render(true);
+      return;
+    }
+
+    // Request on the gesture itself, before any await.
+    var decision = Notification.permission === 'default' && enabled ?
+      Notification.requestPermission() : Promise.resolve(Notification.permission);
+    alertUi.busy = true;
+    alertUi.message = '';
+    render(true);
+    var timedOut;
+    var ready = Promise.race([navigator.serviceWorker.ready, new Promise(function (_, reject) {
+      timedOut = setTimeout(function () { reject(new Error('Reopen Farm Jobs and try again.')); }, 8000);
+    })]);
+    // Attach a handler immediately; permission dialogs may remain open for a while.
+    ready.catch(function () {});
+    Promise.resolve(decision).then(function (permission) {
+      if (permission !== 'granted') {
+        stopAlerts();
+        throw new Error('Alerts are off. Allow notifications in your phone or browser settings to turn them on.');
+      }
+      return ready;
+    }).then(function (reg) {
+      return alertUnsubscribing.then(function () {
+        return reg.pushManager.getSubscription();
+      }).then(function (sub) {
+        return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: alertPublicKey(alertUi.publicKey) });
+      });
+    }).then(function (sub) {
+      if (state.token !== token || !alertEligible(worker)) return;
+      return api({ action: 'alertSave', token: token, install: next.install, stopKey: next.stopKey,
+        personal: true, assignment: next.assignment, morning: next.morning, subscription: sub.toJSON() })
+        .then(function (result) {
+          if (!result.ok) throw new Error(result.error || 'Could not save alerts.');
+          if (state.token !== token || !alertEligible(worker)) {
+            alertCtx.stopped.push({ install: next.install, stopKey: next.stopKey });
+            return saveAlertContext().then(flushStoppedAlerts);
+          }
+          alertCtx.binding = next;
+          return saveAlertContext();
+        });
+    }).catch(function (err) {
+      alertUi.message = err.message || 'Could not save alerts. Try again.';
+    }).finally(function () {
+      clearTimeout(timedOut);
+      alertUi.busy = false;
+      render(true);
+    });
+  }
+
+  function alertsPanel() {
+    if (!state.worker || state.worker.role !== 'worker' || !alertUi.ready) return null;
+    var title = el('h3', { text: 'Alerts' });
+    var history = alertHistory(alertCtx, state.worker.id, alertRoster, alertStoredAccounts('farm-jobs-device:'));
+    if (history.legacy && alertCtx.shared && !history.shared && !history.unknown && state.online && alertRoster) {
+      if (alertCtx.legacyAdmin) return el('section', { class: 'card' }, [title,
+        el('p', { text: 'An older preview marked this browser as shared. Confirm only if no other worker uses it.' }),
+        el('button', { class: 'secondary', type: 'button', text: 'Re-confirm my personal device', onClick: confirmLegacyAlerts })]);
+      return el('section', { class: 'card' }, [title,
+        el('p', { text: 'Alerts are off. If this is your personal phone, sign in as Admin once in this browser, then switch back to your worker account to re-confirm it.' })]);
+    }
+    if (alertCtx.shared || history.shared || history.unknown) return el('section', { class: 'card' }, [title,
+      el('p', { text: 'Alerts stay off on shared devices.' })]);
+    if (!alertSupported() || !state.db) return el('section', { class: 'card' }, [title,
+      el('p', { text: 'Alerts aren’t available in this browser. On iPhone or iPad, open Farm Jobs from your Home Screen.' })]);
+    if (!alertUi.publicKey) return el('section', { class: 'card' }, [title,
+      el('p', { text: state.online ? 'Alerts aren’t available yet.' : 'Go online to set up alerts.' })]);
+    var binding = alertCtx.binding || {};
+    var confirmation = el('input', { type: 'checkbox', disabled: alertUi.busy || !state.online });
+    function toggle(key, label) {
+      return el('label', {}, [el('input', { type: 'checkbox', role: 'switch', checked: !!binding[key],
+        disabled: alertUi.busy || !state.online,
+        onChange: function (event) { changeAlert(key, event.target.checked, confirmation.checked); }
+      }), ' ' + label]);
+    }
+    return el('section', { class: 'card', 'aria-label': 'Alerts' }, [
+      title, binding.install ? null : el('label', {}, [confirmation, ' This is my personal device']),
+      toggle('assignment', 'New assignment'), toggle('morning', 'Morning summary (6:30 a.m. Central)'),
+      el('p', { class: 'meta', role: 'status', text: alertUi.message || (state.online ? 'Alerts show counts, not job names.' : 'Go online to change alerts.') })
+    ]);
+  }
+
   function boot() {
     state.picked = loadPicked();
     registerSw();
     window.addEventListener('hashchange', function () {
+      alertUi.jump = '';
       state.deviceCode = null;
       if (!state.keepNotice) state.notice = '';
       state.keepNotice = false;
@@ -1586,18 +1903,30 @@
     });
     window.addEventListener('online', function () {
       state.online = true;
+      alertWorkerReady();
+      flushStoppedAlerts();
       if (!state.worker) {
         state.rosterFailed = false;
         if (state.picked && state.picked.role === 'worker' && !state.enrollment) signIn('');
         render(true);
       }
-      else if (state.enrollment) render(true);
+      else if (state.enrollment || route().name === 'settings') render(true);
       flush();
       refreshJobs();
     });
+    window.addEventListener('storage', function (event) {
+      if (!event.key || !event.newValue) return;
+      if (event.key.indexOf(ALERT_WORKER_PREFIX) === 0) {
+        alertWorkerReady();
+        render();
+      } else if (event.key === 'farm-jobs-alert-context') {
+        try { alertCtx = JSON.parse(event.newValue); render(); } catch (_) {}
+      }
+    });
     window.addEventListener('offline', function () {
       state.online = false;
-      updateBanner();
+      if (route().name === 'settings') render(true);
+      else updateBanner();
     });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && navigator.onLine) {
@@ -1617,12 +1946,13 @@
 
     openDb().then(function (db) {
       state.db = db;
-      return Promise.all([idbGet('session'), idbGet('jobs'), idbGet('queue'), idbGet('blockNotices')]);
+      return Promise.all([idbGet('session'), idbGet('jobs'), idbGet('queue'), idbGet('alerts'), idbGet('blockNotices')]);
     }).then(function (loaded) {
       var session = loaded[0];
       var jobs = loaded[1];
       var queue = loaded[2];
-      if (Array.isArray(loaded[3])) state.blockNotices = loaded[3];
+      if (loaded[3]) alertCtx = loaded[3];
+      if (Array.isArray(loaded[4])) state.blockNotices = loaded[4];
       if (session && session.token && session.worker && state.picked && state.picked.workerId === session.worker.id) {
         state.token = session.token;
         state.worker = session.worker;
@@ -1634,6 +1964,9 @@
       }
       if (Array.isArray(queue)) state.pending = queue;
     }).catch(function () {}).then(function () {
+      alertUi.ready = true;
+      alertWorkerReady();
+      flushStoppedAlerts();
       render(true);
       if (state.token && state.online) refreshJobs();
       else if (state.online && state.picked && state.picked.role === 'worker') signIn('');
