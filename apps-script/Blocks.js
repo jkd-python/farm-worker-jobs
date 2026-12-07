@@ -11,13 +11,14 @@ var BLOCK_MESSAGE = {
   reassigned: 'This job was reassigned. Your report was saved for the admin.'
 };
 
+// Use the same spreadsheet as the existing jobs store, including web-app deployments.
 function blockRows_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = sheet_('Jobs').getParent();
   if (!ss || !ss.getSheetByName(BLOCK_TAB)) return [];
   return readColumns_(BLOCK_TAB, BLOCK_HEADERS).rows;
 }
 function ensureBlockTab_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = sheet_('Jobs').getParent();
   if (!ss.getSheetByName(BLOCK_TAB)) {
     var tab = ss.insertSheet(BLOCK_TAB);
     tab.getRange(1, 1, 1, BLOCK_HEADERS.length).setValues([BLOCK_HEADERS]);

@@ -44,7 +44,15 @@ function fixture() {
       for (const column of columns) if (Object.hasOwn(row, column)) target[column] = row[column];
       if (!row._sheetRow) tabs[tab].push(target);
     }),
-    sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1) }),
+    sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1),
+      getParent: () => ({ getSheetByName: name => tabs[name] ? {} : null,
+        insertSheet: name => {
+          assert.equal(name, 'JobBlocks');
+          tabs[name] = [];
+          return { getRange: () => ({ setValues(values) { assert.equal(values[0][0], 'ReportID'); } }), setFrozenRows() {} };
+        }
+      })
+    }),
     PropertiesService: { getScriptProperties: () => ({
       getProperty: () => null, getProperties: () => ({}), deleteProperty() {}
     }) },
@@ -263,4 +271,14 @@ test('engine-hour block survives calendar rollover, admin can clear, and reassig
   assert.equal(call('clearBlock','admin',{jobId:'engine',blockId:b.blocked.id}).ok,true);
   assert.equal(call('myJobs','b').jobs.find(j=>j.jobId==='engine').blocked,undefined);
   assert.equal(call('saveBlock','a',blockInput(before,'report_reassigned')).outcome,'reassigned');
+});
+
+test('a deployed web app can open the blocker log through the Jobs store without an active spreadsheet', () => {
+  const { context, tabs } = fixture();
+  context.SpreadsheetApp.getActiveSpreadsheet = () => { throw Error('No active spreadsheet in this deployment'); };
+  delete tabs.JobBlocks;
+  assert.equal(context.blockRows_().length, 0);
+  context.ensureBlockTab_();
+  assert.ok(tabs.JobBlocks);
+  assert.equal(context.blockRows_().length, 0);
 });
