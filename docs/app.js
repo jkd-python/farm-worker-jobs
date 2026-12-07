@@ -64,6 +64,7 @@
     var parts = location.hash.replace(/^#/, '').split('/').filter(Boolean);
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'upcoming') return { name: 'upcoming' };
+    if (parts[0] === 'settings' && parts.length === 1) return { name: 'settings' };
     if (parts[0] === 'job' && parts[1]) return { name: 'job', id: decodeURIComponent(parts[1]) };
     if (parts[0] === 'admin' && parts[1] === 'jobs') return { name: 'adminJobs' };
     if (parts[0] === 'admin' && parts[1] === 'job') {
@@ -234,6 +235,7 @@
         nav.push(el('a', { href: '#/admin/people', text: 'People' }));
         nav.push(el('a', { href: '#/admin/lists', text: 'Lists' }));
       }
+      nav.push(el('a', { href: '#/settings', text: 'Settings', 'aria-current': current.name === 'settings' ? 'page' : null }));
       nav.push(el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: function () { forgetWorker(); signOut(); } }));
     }
     return el('header', {}, [
@@ -251,12 +253,23 @@
     if (!state.worker) return loginScreen();
     if (current.name === 'job') return jobScreen(current.id);
     if (current.name === 'upcoming') return homeScreen(true);
+    if (current.name === 'settings') return settingsScreen();
     if (current.name === 'adminJobs') return adminJobsScreen();
     if (current.name === 'editJob') return editJobScreen(current.id);
     if (current.name === 'people') return peopleScreen();
     if (current.name === 'editPerson') return editPersonScreen(current.id);
     if (current.name === 'lists') return listsScreen();
     return homeScreen();
+  }
+
+  function settingsScreen() {
+    return el('div', {}, [
+      el('h2', { text: 'Settings' }),
+      isAdmin() ? el('section', { class: 'card' }, [
+        el('h3', { text: 'Alerts' }),
+        el('p', { class: 'meta', text: 'To manage alerts, sign in as a worker on your personal device.' })
+      ]) : alertsPanel()
+    ]);
   }
 
   function setupScreen() {
@@ -566,7 +579,6 @@
     ]) : null;
     return el('div', {}, [
       el('h2', { text: upcoming ? 'Upcoming' : 'Today' }),
-      !upcoming ? alertsPanel() : null,
       filter,
       visible.length ? el('div', {}, visible.map(function (section) {
         return el('section', { class: 'today-section ' + section[0] }, [
@@ -1786,7 +1798,7 @@
         if (state.picked && state.picked.role === 'worker' && !state.enrollment) signIn('');
         render(true);
       }
-      else if (state.enrollment) render(true);
+      else if (state.enrollment || route().name === 'settings') render(true);
       flush();
       refreshJobs();
     });
@@ -1801,7 +1813,8 @@
     });
     window.addEventListener('offline', function () {
       state.online = false;
-      updateBanner();
+      if (route().name === 'settings') render(true);
+      else updateBanner();
     });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && navigator.onLine) {
