@@ -6,6 +6,7 @@
     worker: null,
     jobs: { items: [] },
     pending: [],
+    blockNotices: [],
     online: navigator.onLine,
     notice: '',
     error: '',
@@ -97,13 +98,14 @@
 
   function bannerText() {
     var waiting = myPending().filter(function (item) { return !item.error; });
+    var noun = waiting.some(function (item) { return !!item.kind; }) ? 'job update' : 'check-off';
     if (!state.online) {
       if (waiting.length) {
-        return 'Offline. ' + waiting.length + ' check-off' + (waiting.length === 1 ? '' : 's') + ' will sync within a minute of reconnecting.';
+        return 'Offline. ' + waiting.length + ' ' + noun + (waiting.length === 1 ? '' : 's') + ' will sync within a minute of reconnecting.';
       }
       return 'Offline. You can still check jobs off. They sync when you reconnect.';
     }
-    if (waiting.length) return 'Waiting to sync ' + waiting.length + ' check-off' + (waiting.length === 1 ? '' : 's') + '.';
+    if (waiting.length) return 'Waiting to sync ' + waiting.length + ' ' + noun + (waiting.length === 1 ? '' : 's') + '.';
     return '';
   }
 
@@ -219,6 +221,8 @@
     var banner = bannerText();
     if (banner) kids.push(el('div', { class: 'banner', 'data-banner': '1', text: banner }));
     else kids.push(el('div', { class: 'banner', 'data-banner': '1', hidden: true }));
+    var blockUpdates = blockNoticeBanner();
+    if (blockUpdates) kids.push(blockUpdates);
     if (state.notice) kids.push(el('div', { class: 'notice', text: state.notice }));
     if (state.error) kids.push(el('div', { class: 'error', text: state.error }));
     kids.push(screen(current));
@@ -604,7 +608,9 @@
     if (job.fieldLabel) bits.push(el('div', { class: 'meta', text: 'Field: ' + job.fieldLabel }));
     if (job.equipmentLabel) bits.push(el('div', { class: 'meta', text: 'Equipment: ' + job.equipmentLabel }));
     bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: statusLine(job) }));
-    if (pending) bits.push(el('div', { class: 'meta', text: pending.error || 'Waiting to sync' }));
+    var blocked = blockBadge(job, pending);
+    if (blocked) bits.push(blocked);
+    if (pending && (!pending.kind || pending.error)) bits.push(el('div', { class: 'meta', text: pending.error || 'Waiting to sync' }));
     return el('a', { class: 'card ' + (job.status || ''), href: '#/job/' + encodeURIComponent(job.jobId) }, bits);
   }
 
@@ -614,6 +620,87 @@
       if (lists[i].jobId === id) return lists[i];
     }
     return null;
+  }
+
+  var blockReasons = { weather: 'Too wet / weather', part: 'Waiting on a part',
+    equipment: 'Equipment down', person: 'Waiting on someone', other: 'Other' };
+
+  function blockBadge(job, pending) {
+    if (pending && pending.kind === 'block' && !pending.error) return el('span', { class: 'tag block-tag', text: 'Block report waiting to sync' });
+    if (pending && pending.kind === 'clearBlock' && !pending.error) return el('span', { class: 'tag block-tag', text: 'Clearing block when online' });
+    return job.blocked ? el('span', { class: 'tag block-tag', text: 'Blocked · ' + job.blocked.reason }) : null;
+  }
+  function blockPanel(job, pending) {
+    if (!job.blockKey || !job.blockProof) return null;
+    if (job.blocked) {
+      return el('section', { class: 'card', 'aria-label': 'Blocked job' }, [
+        blockBadge(job, pending),
+        job.blocked.note ? el('p', { text: job.blocked.note }) : null,
+        job.blocked.canClear ? el('button', { class: 'secondary', type: 'button', text: 'Clear block',
+          disabled: !!pending, onClick: function () { queueBlock(job, '', '', job.blocked.id); } }) : null
+      ]);
+    }
+    if (pending) return blockBadge(job, pending);
+    return el('details', { class: 'card' }, [
+      el('summary', { class: 'tap', text: 'Can’t do it' }),
+      el('form', { onSubmit: function (e) {
+        e.preventDefault();
+        queueBlock(job, e.target.elements.reason.value, e.target.elements.blockNote.value);
+      } }, [
+        el('label', { htmlFor: 'block-reason', text: 'Why is this job blocked?' }),
+        el('select', { id: 'block-reason', name: 'reason', required: true, onChange: function (e) {
+          e.target.form.elements.blockNote.required = e.target.value === 'other';
+        } }, [el('option', { value: '', text: 'Choose a reason' })].concat(Object.keys(blockReasons).map(function (key) {
+          return el('option', { value: key, text: blockReasons[key] });
+        }))),
+        el('label', { htmlFor: 'block-note', text: 'Note (required for Other)' }),
+        el('textarea', { id: 'block-note', name: 'blockNote', maxlength: 240 }),
+        el('button', { class: 'secondary', type: 'submit', text: 'Report blocked' })
+      ])
+    ]);
+  }
+  function queueBlock(job, reason, note, blockId) {
+    if (!state.worker || pendingFor(job.jobId)) return;
+    if (!state.db) {
+      state.error = 'This browser can’t save the report. Allow storage or use another device.';
+      render(true);
+      return;
+    }
+    var item = { id: newId('b_'), jobId: job.jobId, workerId: state.worker.id,
+      kind: blockId ? 'clearBlock' : 'block', blockId: blockId || '', reason: reason,
+      note: String(note || '').trim().slice(0, 240), occurrence: job.blockKey, proof: job.blockProof, jobTitle: job.title, error: '' };
+    if (!blockId && (!Object.prototype.hasOwnProperty.call(blockReasons, reason) || reason === 'other' && !item.note)) {
+      state.error = 'Choose a reason. Add a note for Other.';
+      var area = document.querySelector('details[open] form');
+      if (area) {
+        var existing = area.querySelector('.block-form-error');
+        if (!existing) area.appendChild(el('p', { class: 'error block-form-error', role: 'alert', text: state.error }));
+      }
+      return;
+    }
+    state.error = '';
+    state.pending.push(item);
+    idbSet('queue', state.pending).then(function () {
+      state.notice = state.online ? 'Saving block report…' : 'Saved on this phone. It will sync when you reconnect.';
+      render(true);
+      return flush();
+    }).catch(function () {
+      state.pending = state.pending.filter(function (queued) { return queued.id !== item.id; });
+      state.error = 'Could not save the block report on this phone.';
+      render(true);
+    });
+  }
+  function blockNoticeBanner() {
+    if (!state.worker) return null;
+    var mine = state.blockNotices.filter(function (item) { return item.worker === state.worker.id; });
+    if (!mine.length) return null;
+    return el('div', { class: 'notice', role: 'status' }, [
+      el('ul', {}, mine.map(function (item) { return el('li', { text: item.text }); })),
+      el('button', { class: 'text-button', type: 'button', text: 'Dismiss block updates', onClick: function () {
+        state.blockNotices = state.blockNotices.filter(function (item) { return item.worker !== state.worker.id; });
+        idbSet('blockNotices', state.blockNotices).then(function () { render(true); });
+      } })
+    ]);
   }
 
   function jobScreen(id) {
@@ -650,6 +737,7 @@
       job.notes ? el('p', { class: 'meta', text: job.notes }) : null,
       job.opensOn && !job.canCheckOff
         ? el('p', { class: 'meta', text: 'Check-off opens ' + Today.formatDue(job.opensOn) + '.' }) : null,
+      blockPanel(job, pending),
       pending && pending.error ? el('div', { class: 'error', text: pending.error }) : null,
       pending && !pending.error ? el('p', { text: 'Saved on this phone. Waiting to sync.' }) : null,
       el('form', { onSubmit: function (event) { onComplete(event, job, file); } }, [
@@ -866,7 +954,9 @@
       return Promise.resolve();
     }
     var token = state.token;
-    return api({
+    var request = item.kind === 'block' ? { action: 'saveBlock', token: token, reportId: item.id, jobId: item.jobId,
+      occurrence: item.occurrence, proof: item.proof, jobTitle: item.jobTitle, reason: item.reason, note: item.note } :
+      item.kind === 'clearBlock' ? { action: 'clearBlock', token: token, blockId: item.blockId, jobId: item.jobId } : {
       action: 'complete',
       token: token,
       completionId: item.id,
@@ -876,7 +966,8 @@
       note: item.note,
       completedAt: item.completedAt,
       photoBase64: item.photoBase64 || ''
-    }).then(function (result) {
+    };
+    return api(request).then(function (result) {
       if (!result.ok) {
         if (result.error === 'Sign in again' || approvalRequired(result)) {
           if (token !== state.token) return drain();
@@ -889,9 +980,19 @@
           return drain();
         });
       }
-      state.pending = state.pending.filter(function (queued) { return queued.id !== item.id; });
-      state.notice = 'Checked off.';
-      return idbSet('queue', state.pending).then(refreshJobs).then(drain);
+      var saveOutcome = Promise.resolve();
+      if (item.kind) {
+        state.blockNotices = state.blockNotices.filter(function (n) { return n.id !== item.id; }).concat([
+          { id: item.id, worker: item.workerId, text: (item.jobTitle || 'Job') + ': ' + (result.notice || 'Saved.') }
+        ]).slice(-30);
+        saveOutcome = idbSet('blockNotices', state.blockNotices);
+        if (isAdmin()) state.admin = null;
+        state.notice = '';
+      } else state.notice = 'Checked off.';
+      return saveOutcome.then(function () {
+        state.pending = state.pending.filter(function (queued) { return queued.id !== item.id; });
+        return idbSet('queue', state.pending);
+      }).then(refreshJobs).then(drain);
     }).catch(function () {
       updateBanner();
     });
@@ -946,7 +1047,8 @@
         fields: parts[2].fields || [],
         equipment: parts[2].equipment || [],
         sync: parts[2].sync || {},
-        completions: parts[3].completions || []
+        completions: parts[3].completions || [],
+        blockHistory: parts[0].blockHistory || []
       };
       render();
     }).catch(function (err) {
@@ -971,9 +1073,18 @@
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),
           el('div', { class: 'meta', text: (job.frequency === 'hours' ? 'Every ' + job.intervalHours + ' engine hours' : job.frequency) + ' · ' + (names.join(', ') || 'Unassigned') + (job.active ? '' : ' · inactive') }),
-          el('div', { class: 'meta', text: statusLine(Today.describe(job, new Date())) })
+          el('div', { class: 'meta', text: statusLine(Today.describe(job, new Date())) }),
+          blockBadge(job)
         ]);
       })),
+      el('h2', { text: 'Recent block reports' }),
+      state.admin.blockHistory.length ? el('div', {}, state.admin.blockHistory.map(function (entry) {
+        return el('div', { class: 'list-line' }, [
+          el('strong', { text: (entry.title || 'Job') + ' · ' + entry.reason }),
+          el('small', { text: entry.worker + ' · ' + entry.reportedAt }),
+          el('small', { text: entry.outcome }), entry.note ? el('small', { text: entry.note }) : null
+        ]);
+      })) : el('p', { class: 'meta', text: 'None yet.' }),
       el('h2', { text: 'Recent check-offs' }),
       state.admin.completions.length ? el('div', {}, state.admin.completions.map(completionLine)) : el('p', { class: 'meta', text: 'None yet.' })
     ]);
@@ -1010,6 +1121,7 @@
     job = job || { title: '', frequency: 'weekly', fieldTag: '', equipmentTag: '', assignees: '', active: true, notes: '' };
     return el('section', {}, [
       el('h2', { text: id ? 'Edit job' : 'Add a job' }),
+      job.blocked ? blockPanel(job, pendingFor(job.jobId)) : null,
       el('form', { onSubmit: function (event) { saveJob(event, id); } }, [
         el('label', { htmlFor: 'title', text: 'Title' }),
         el('input', { id: 'title', name: 'title', required: 'required', maxlength: '200', value: job.title }),
@@ -1834,12 +1946,13 @@
 
     openDb().then(function (db) {
       state.db = db;
-      return Promise.all([idbGet('session'), idbGet('jobs'), idbGet('queue'), idbGet('alerts')]);
+      return Promise.all([idbGet('session'), idbGet('jobs'), idbGet('queue'), idbGet('alerts'), idbGet('blockNotices')]);
     }).then(function (loaded) {
       var session = loaded[0];
       var jobs = loaded[1];
       var queue = loaded[2];
       if (loaded[3]) alertCtx = loaded[3];
+      if (Array.isArray(loaded[4])) state.blockNotices = loaded[4];
       if (session && session.token && session.worker && state.picked && state.picked.workerId === session.worker.id) {
         state.token = session.token;
         state.worker = session.worker;

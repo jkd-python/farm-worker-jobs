@@ -231,3 +231,11 @@ Production notification setup is deliberately **not** in the normal website depl
 Dispatch claims each batch once. If the browser push provider fails, the batch is not resent late and may be missed. This is an optional reminder, not the job record. A provider marking an endpoint gone causes its registration to be removed.
 
 With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
+
+### v1.7.0 blocked-job reports
+
+Crew can report **Can’t do it** on an open assigned job. It remains open and keeps its due date; the block is visible to every current assignee. The reporter or an admin can clear it. On reassignment the active block follows the occurrence. Weekly and monthly blocks expire with the Chicago calendar period; engine-hour blocks survive date and hour edits until a new check-off or an explicit clear. No push alert is sent for a blocker.
+
+The app saves reports and clears to the existing offline queue. If another worker already blocked the job, keep the first active reason; preserve the later report in admin history. If a queued report reaches a completed, deleted, superseded or reassigned job, keep its reason in the history without changing the job. The reporter sees the outcome when it syncs. Clearing an old block does not touch a newer block.
+
+For rollout, deploy the updated Apps Script to the existing web app before publishing the frontend. No manual spreadsheet migration is required: the first accepted report creates the private JobBlocks tab. In staging, test online and offline reports, reconnect after another assignee completes the job, restart the app to verify the sync notice persists, clear as reporter or admin, and test a Chicago week rollover and an engine-hour check-off. Do not change the spreadsheet's sharing.

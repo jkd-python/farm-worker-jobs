@@ -38,6 +38,8 @@ function handle_(body) {
   if (action === 'setDeviceApproval') return setDeviceApproval_(body);
   if (action === 'clearLock') return clearLock_(body);
   if (action === 'myJobs') return myJobs_(body);
+  if (action === 'saveBlock') return saveBlock_(body);
+  if (action === 'clearBlock') return clearBlock_(body);
   if (action === 'alertInfo') return alertInfo_(body);
   if (action === 'alertSave') return alertSave_(body);
   if (action === 'alertStop') return alertStop_(body);
@@ -340,6 +342,7 @@ function myJobs_(body) {
     return job.active && !job.completed && (admin ||
       Recurrence.assigneeIds(job.assignees).indexOf(String(worker.WorkerID)) !== -1);
   });
+  attachBlocks_(jobs, worker);
   return {
     ok: true,
     worker: publicWorker_(worker),
@@ -360,7 +363,7 @@ function activeCell_(value) {
 function listJobs_(body) {
   var gate = requireAdmin_(body);
   if (gate.error) return { ok: false, error: gate.error };
-  return { ok: true, jobs: allJobViews_() };
+  return { ok: true, jobs: attachBlocks_(allJobViews_(), gate.worker), blockHistory: blockHistory_() };
 }
 
 function saveJob_(body) {
