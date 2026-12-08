@@ -288,3 +288,6 @@ button.danger {
   margin-block-start: .25rem;
 }
 details > summary.tap { cursor: pointer; align-content: center; min-height: 48px; }
+
+.overview-count { font-size: 2rem; }
+.overview-completed { margin-block-start: 1rem; padding-block-start: 1rem; border-block-start: 2px solid var(--line); }

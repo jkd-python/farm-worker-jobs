@@ -14,6 +14,7 @@
     flushing: null,
     busy: false,
     admin: null,
+    overview: null,
     adminLoading: false,
     adminFailed: false,
     previewUrl: '',
@@ -513,6 +514,7 @@
     alertUi.checked = false;
     state.token = '';
     state.worker = null;
+    state.overview = null;
     state.admin = null;
     state.adminFailed = false;
     state.devices = null;
@@ -537,6 +539,7 @@
     alertUi.checked = false;
     state.token = '';
     state.worker = null;
+    state.overview = null;
     state.jobs = { items: [] };
     state.workerFilter = '';
     state.admin = null;
@@ -1043,6 +1046,7 @@
       }
       state.admin = {
         jobs: parts[0].jobs || [],
+        blockAvailable: Array.isArray(parts[0].blockHistory),
         workers: parts[1].workers || [],
         fields: parts[2].fields || [],
         equipment: parts[2].equipment || [],
@@ -1060,15 +1064,115 @@
     });
   }
 
+  function freshOverview() {
+    return { token: state.token, range: AdminOverview.week(new Date(), false), preset: 'this',
+      rows: null, failed: '', loading: false, seq: 0, blockedOnly: false, visibleLimit: AdminOverview.pageSize };
+  }
+
+  function loadOverview(view) {
+    var sequence = ++view.seq, token = view.token;
+    view.loading = true;
+    view.rows = null;
+    view.visibleLimit = AdminOverview.pageSize;
+    view.failed = '';
+    api({ action: 'completionOverview', token: token, from: view.range.from, to: view.range.to }).then(function (res) {
+      if (view !== state.overview || token !== state.token || sequence !== view.seq) return;
+      view.loading = false;
+      if (!res.ok) {
+        if (rejectSession(res)) return;
+        view.failed = res.error === 'Unknown action' ? 'Completion reporting is not available on this server yet.' :
+          res.error || 'Could not load completions.';
+      } else view.rows = Array.isArray(res.completions) ? res.completions : [];
+      render();
+    }).catch(function () {
+      if (view !== state.overview || token !== state.token || sequence !== view.seq) return;
+      view.loading = false;
+      view.failed = 'Could not load completions. Try refreshing.';
+      render();
+    });
+  }
+
+
+  function overviewPanel() {
+    if (!state.overview || state.overview.token !== state.token) state.overview = freshOverview();
+    var view = state.overview;
+    if (!view.loading && !view.rows && !view.failed) loadOverview(view);
+    var now = AdminOverview.snapshot(state.admin.jobs, new Date(), Today.describe);
+    var visible = AdminOverview.page(view.rows, view.visibleLimit);
+    function change(from, to, preset) {
+      if (!AdminOverview.validRange(from, to)) {
+        var error = document.getElementById('completion-range-error');
+        if (error) error.textContent = 'Choose a real start and end date, in order.';
+        return;
+      }
+      view.range = { from: from, to: to };
+      view.preset = preset;
+      loadOverview(view);
+      render(true);
+    }
+    function preset(name) {
+      var weeks = AdminOverview.week(new Date(), name === 'last');
+      change(weeks.from, weeks.to, name);
+    }
+    return el('section', { 'aria-label': 'Admin overview' }, [
+      el('section', { class: 'card', 'aria-label': 'Open jobs now' }, [
+        el('h3', { text: 'Now' }),
+        el('p', {}, [el('strong', { class: 'overview-count', text: now.open }), ' open']),
+        el('p', { class: now.overdue ? 'tag overdue' : 'meta', text: now.overdue + ' of these are overdue' }),
+        state.admin.blockAvailable ? el('p', { class: 'meta', text: now.blocked + ' of these are blocked' }) : null,
+        state.admin.blockAvailable ? el('label', {}, [el('input', { type: 'checkbox', checked: view.blockedOnly,
+          onChange: function (e) { view.blockedOnly = e.target.checked; render(true); } }), ' Show only blocked jobs below']) : null,
+        el('button', { class: 'secondary', type: 'button', text: 'Refresh overview', onClick: function () {
+          loadOverview(view); state.admin = null; render(true);
+        } })
+      ]),
+      el('section', { class: 'card overview-completed', 'aria-label': 'Completed jobs' }, [
+        el('h3', { text: 'Completed · ' + AdminOverview.label(view.range.from, view.range.to) }),
+        el('p', { class: 'meta', text: view.preset === 'custom' ? 'Central time · selected dates' : 'Mon–Sun, Central' }),
+        el('div', { class: 'row-actions' }, [
+          el('button', { class: 'secondary', type: 'button', 'aria-pressed': view.preset === 'this' ? 'true' : 'false', text: 'This week', onClick: function () { preset('this'); } }),
+          el('button', { class: 'secondary', type: 'button', 'aria-pressed': view.preset === 'last' ? 'true' : 'false', text: 'Last week', onClick: function () { preset('last'); } })
+        ]),
+        el('form', { onSubmit: function (event) {
+          event.preventDefault();
+          var f = event.target.elements;
+          change(f.rangeStart.value, f.rangeEnd.value, 'custom');
+        } }, [
+          el('label', { htmlFor: 'completion-from', text: 'From' }),
+          el('input', { id: 'completion-from', name:'rangeStart', type:'date', required:true, value:view.range.from }),
+          el('label', { htmlFor: 'completion-to', text: 'To' }),
+          el('input', { id: 'completion-to', name:'rangeEnd', type:'date', required:true, value:view.range.to }),
+          el('button', { class:'secondary', type:'submit', text:'Apply dates' }),
+          el('p', { id:'completion-range-error', class:'error', role:'alert' })
+        ]),
+        view.loading ? el('p', { role:'status', text:'Loading completions…' }) : null,
+        view.failed ? el('p', { class:'error', role:'status', text:view.failed }) : null,
+        view.rows ? el('p', { role:'status', text: view.rows.length + (view.rows.length === 1 ? ' completion' : ' completions') }) : null,
+        visible.rows.length ? el('ul', {}, visible.rows.map(function (row) {
+          return el('li', { class:'list-line' }, [el('strong', { text:row.job || 'Job' }),
+            el('small', { text:[row.worker, row.completedLabel].filter(Boolean).join(' · ') }),
+            row.field || row.equipment ? el('small', { text:[row.field,row.equipment].filter(Boolean).join(' · ') }) : null,
+            row.note ? el('small', { text:row.note }) : null]);
+        })) : null,
+        visible.remaining ? el('button', { class:'secondary', type:'button',
+          text:'Show more completions (' + visible.remaining + ' remaining)',
+          onClick:function () { view.visibleLimit += AdminOverview.pageSize; render(true); } }) : null
+      ])
+    ]);
+  }
+
   function adminJobsScreen() {
     var hold = needAdmin();
     if (hold) return el('section', {}, [hold]);
     var workers = Object.create(null);
     state.admin.workers.forEach(function (worker) { workers[worker.workerId] = worker.name; });
+    var panel = overviewPanel();
+    var shownJobs = state.admin.blockAvailable && state.overview.blockedOnly ? state.admin.jobs.filter(function (j) { return j.blocked; }) : state.admin.jobs;
     return el('section', {}, [
       el('h2', { text: 'Jobs' }),
+      panel,
       el('a', { class: 'tap', href: '#/admin/job/new', text: 'Add a job' }),
-      el('div', {}, state.admin.jobs.map(function (job) {
+      el('div', {}, shownJobs.map(function (job) {
         var names = assignedIds(job).map(function (id) { return workers[id]; }).filter(Boolean);
         return el('a', { class: 'card', href: '#/admin/job/' + encodeURIComponent(job.jobId) }, [
           el('strong', { text: job.title }),

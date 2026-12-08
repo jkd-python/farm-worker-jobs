@@ -27,7 +27,8 @@ test('tab headers match spec section 4 and hand-added columns sit outside the sy
   assert.deepEqual(Setup.HEADERS.Fields, ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName']);
   assert.deepEqual(Setup.HEADERS.Equipment, ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName', 'DisplayNameEdited', 'Model', 'EngineHours', 'EngineHoursAt']);
   assert.deepEqual(Setup.HEADERS.Jobs, ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignees', 'Active', 'NextDueDate', 'Notes', 'DueDate', 'IntervalHours', 'LastDoneHours']);
-  assert.deepEqual(Setup.HEADERS.Completions, ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle', 'HoursAtCompletion']);
+  assert.deepEqual(Setup.HEADERS.Completions.slice(0,12), ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle', 'HoursAtCompletion']);
+  assert.deepEqual(Setup.HEADERS.Completions.slice(12), ['FieldDisplayAtCompletion', 'EquipmentDisplayAtCompletion', 'OverviewSnapshot']);
   assert.deepEqual(Setup.HEADERS.Settings, ['SyncRequested', 'LastDeereSyncAt', 'LastDeereSyncStatus', 'LastDeereSyncCounts']);
   assert.deepEqual(Setup.TAB_ORDER, ['Workers', 'Fields', 'Equipment', 'Jobs', 'Completions', 'Settings']);
 

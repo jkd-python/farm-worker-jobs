@@ -239,3 +239,11 @@ Crew can report **Can’t do it** on an open assigned job. It remains open and k
 The app saves reports and clears to the existing offline queue. If another worker already blocked the job, keep the first active reason; preserve the later report in admin history. If a queued report reaches a completed, deleted, superseded or reassigned job, keep its reason in the history without changing the job. The reporter sees the outcome when it syncs. Clearing an old block does not touch a newer block.
 
 For rollout, deploy the updated Apps Script to the existing web app before publishing the frontend. No manual spreadsheet migration is required: the first accepted report creates the private JobBlocks tab. In staging, test online and offline reports, reconnect after another assignee completes the job, restart the app to verify the sync notice persists, clear as reporter or admin, and test a Chicago week rollover and an engine-hour check-off. Do not change the spreadsheet's sharing.
+
+### v1.8.0 admin overview
+
+The admin Jobs screen separates **Now** (active open jobs, with overdue and blocked as subsets) from **Completed** (this week, last week, or a custom inclusive range). The Blocked filter appears only when the blocked-job backend is available. The completion date range uses America/Chicago and does not change the current job counts. Longer lists can be expanded on the page.
+
+For new check-offs after setup, Field and Equipment names are captured at completion; older records use the linked job's current display names when available.
+
+Deploy Apps Script to the existing web app before making the frontend live. Run `setupCompletionOverview` on the bound sheet before publishing; it appends the three completion snapshot columns without changing access or deleting existing data. In staging, test week boundaries, custom dates, expanding longer lists, the Blocked filter, and admin versus crew sign-in.

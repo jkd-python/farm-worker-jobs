@@ -1,6 +1,6 @@
-var CACHE = 'farm-jobs-v1.7.0';
+var CACHE = 'farm-jobs-v1.8.0';
 var RELEASE = CACHE.slice('farm-jobs-v'.length);
-var VERSIONED = ['app.js', 'today.js', 'styles.css', 'config.js', 'version.js'];
+var VERSIONED = ['app.js', 'today.js', 'overview.js', 'styles.css', 'config.js', 'version.js'];
 var SHELL_URL = self.registration.scope;
 var FILES = [
   SHELL_URL,

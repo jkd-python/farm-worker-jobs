@@ -61,6 +61,7 @@ function fixture() {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Devices.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Overview.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Blocks.js'), 'utf8'), context);
   context.ensureAppSecret_ = () => 'test-signing-key';
   context.hmacHex_ = (value, key) => require('node:crypto').createHmac('sha256', key).update(value).digest('hex');
@@ -210,6 +211,50 @@ test('hours validation, shared completion, manual fallback and admin correction'
   assert.equal(call('complete', 'admin', manual).ok, true);
   assert.equal(job.LastDoneHours, 200);
   assert.equal(tabs.Completions[1].HoursAtCompletion, 200);
+});
+
+test('completion overview is admin only and filters recorded dates at Chicago midnight', () => {
+  const { call, tabs } = fixture();
+  tabs.Fields.push({DeereFieldId:'field-private',DisplayName:'South 80'});
+  tabs.Equipment.push({DeereEquipmentId:'equipment-private',DisplayName:'Shop tractor'});
+  Object.assign(tabs.Jobs[0],{FieldTag:'field-private',EquipmentTag:'equipment-private'});
+  tabs.Completions.push(
+    {JobID:'shared',WorkerID:'b',CompletionID:'omit-id',PhotoLink:'https://unused.example',CompletedAt:'2026-11-30T05:59:00Z',JobTitle:'Early not in range',JobFrequency:'weekly'},
+    {JobID:'shared',WorkerID:'b',CompletedAt:'2026-11-30T06:00:00Z',JobTitle:'First',JobFrequency:'weekly',Note:'Note'},
+    {JobID:'shared',WorkerID:'a',CompletedAt:'2026-12-07T05:59:59Z',JobTitle:'Last',JobFrequency:'weekly',OverviewSnapshot:'v1',FieldDisplayAtCompletion:'',EquipmentDisplayAtCompletion:'Old display'},
+    {JobID:'shared',WorkerID:'a',CompletedAt:'2026-12-07T06:00:00Z',JobTitle:'Late not in range',JobFrequency:'weekly'}
+  );
+  const bounds={from:'2026-11-30',to:'2026-12-06'};
+  assert.equal(call('completionOverview','b',bounds).ok,false);
+  assert.equal(call('completionOverview','admin',{from:'2026-11-31',to:'2026-12-06'}).ok,false);
+  assert.equal(call('completionOverview','admin',{from:bounds.to,to:bounds.from}).ok,false);
+  const out=call('completionOverview','admin',bounds);
+  assert.equal(out.ok,true);
+  assert.equal(out.completions.length,2);
+  assert.equal(out.completions[0].job,'Last');
+  assert.equal(out.completions[0].field,'');
+  assert.equal(out.completions[0].equipment,'Old display');
+  assert.equal(out.completions[1].worker,'Worker B');
+  assert.equal(out.completions[1].field,'South 80');
+  assert.equal(out.completions[1].equipment,'Shop tractor');
+  assert.match(out.completions[1].completedAt,/2026-11-30T00:00:00-06:00/);
+  for (const value of ['field-private','equipment-private','omit-id','unused.example','completionId','jobId','workerId','photoLink']) {
+    assert.equal(JSON.stringify(out).includes(value),false,value);
+  }
+});
+
+test('new check-offs snapshot display names and do not change when the job is edited', () => {
+  const { call, tabs } = fixture();
+  tabs.Fields.push({DeereFieldId:'fa',DisplayName:'Old field'});
+  tabs.Equipment.push({DeereEquipmentId:'eq',DisplayName:'Old equipment'});
+  Object.assign(tabs.Jobs[0],{FieldTag:'fa',EquipmentTag:'eq'});
+  assert.equal(call('complete','a',{jobId:'shared',completionId:'report_test_001'}).ok,true);
+  assert.equal(tabs.Completions[0].OverviewSnapshot,'v1');
+  tabs.Fields[0].DisplayName='Changed field';
+  tabs.Equipment[0].DisplayName='Changed equipment';
+  const item=call('completionOverview','admin',{from:'2026-12-01',to:'2026-12-01'}).completions[0];
+  assert.equal(item.field,'Old field');
+  assert.equal(item.equipment,'Old equipment');
 });
 
 function blockInput(view, id, options) {
