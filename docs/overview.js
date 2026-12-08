@@ -33,18 +33,12 @@ var AdminOverview = (function () {
     return counts;
   }
 
-  var columns = ['Completed at (Central)', 'Job', 'Checked off by', 'Field', 'Equipment', 'Frequency', 'Note'];
-  function cell(value) {
-    var s = String(value == null ? '' : value);
-    // Quote cells and prevent opening user-entered text as a spreadsheet formula.
-    if (/^[\s\uFEFF]*[=+\-@]/.test(s) || /^[\t\r\n]/.test(s)) s = "'" + s;
-    return '"' + s.replace(/"/g, '""') + '"';
+  var pageSize = 100;
+  function page(rows, limit) {
+    rows = Array.isArray(rows) ? rows : [];
+    var shown = rows.slice(0, limit);
+    return { rows: shown, remaining: rows.length - shown.length };
   }
-  function csv(rows) {
-    return '\uFEFF' + [columns].concat(rows.map(function (r) {
-      return [r.completedAt, r.job, r.worker, r.field, r.equipment, r.frequency, r.note];
-    })).map(function (r) { return r.map(cell).join(','); }).join('\r\n') + '\r\n';
-  }
-  return { week: week, validRange: validRange, label: label, snapshot: snapshot, csv: csv };
+  return { week: week, validRange: validRange, label: label, snapshot: snapshot, page: page, pageSize: pageSize };
 })();
 if (typeof module !== 'undefined') module.exports = AdminOverview;

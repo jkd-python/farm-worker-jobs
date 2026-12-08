@@ -38,6 +38,13 @@ function handle_(body) {
   if (action === 'setDeviceApproval') return setDeviceApproval_(body);
   if (action === 'clearLock') return clearLock_(body);
   if (action === 'myJobs') return myJobs_(body);
+  if (action === 'saveBlock') return saveBlock_(body);
+  if (action === 'clearBlock') return clearBlock_(body);
+  if (action === 'alertInfo') return alertInfo_(body);
+  if (action === 'alertSave') return alertSave_(body);
+  if (action === 'alertStop') return alertStop_(body);
+  if (action === 'alertBatch') return alertBatch_(body);
+  if (action === 'alertPrune') return alertPrune_(body);
   if (action === 'editCompletionHours') return editCompletionHours_(body);
   if (action === 'complete') return complete_(body);
   if (action === 'listJobs') return listJobs_(body);
@@ -336,6 +343,7 @@ function myJobs_(body) {
     return job.active && !job.completed && (admin ||
       Recurrence.assigneeIds(job.assignees).indexOf(String(worker.WorkerID)) !== -1);
   });
+  attachBlocks_(jobs, worker);
   return {
     ok: true,
     worker: publicWorker_(worker),
@@ -356,7 +364,7 @@ function activeCell_(value) {
 function listJobs_(body) {
   var gate = requireAdmin_(body);
   if (gate.error) return { ok: false, error: gate.error };
-  return { ok: true, jobs: allJobViews_() };
+  return { ok: true, jobs: attachBlocks_(allJobViews_(), gate.worker), blockHistory: blockHistory_() };
 }
 
 function saveJob_(body) {
@@ -409,6 +417,7 @@ function saveJob_(body) {
         Notes: notes
       };
       writeColumns_('Jobs', [created], HEADERS.Jobs);
+      alertRecordAssignment_(gate.worker.WorkerID, [], assignees, id, active === 'TRUE');
       return { ok: true, jobId: id };
     }
     var row = null;
@@ -416,6 +425,7 @@ function saveJob_(body) {
       if (String(data.rows[i].JobID || '') === requestedId) row = data.rows[i];
     }
     if (!row) return { ok: false, error: 'Job not found' };
+    var oldAssignees = Recurrence.assigneeIds(row.Assignees);
     var oldFrequency = String(row.Frequency || '').trim().toLowerCase();
     row.Title = title;
     row.Frequency = frequency;
@@ -437,6 +447,7 @@ function saveJob_(body) {
       row.NextDueDate = due || Recurrence.formatYMD(Recurrence.periodStart(frequency, new Date()));
     }
     writeColumns_('Jobs', [row], HEADERS.Jobs);
+    alertRecordAssignment_(gate.worker.WorkerID, oldAssignees, assignees, requestedId, active === 'TRUE');
     return { ok: true, jobId: requestedId };
   });
 }

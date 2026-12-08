@@ -27,13 +27,20 @@ test('overdue and blocked are subsets, not totals to add; completed or inactive 
     {open:2,overdue:1,blocked:1});
 });
 
-test('CSV exports display fields only in agreed order, escapes quotes and neutralizes formulas', () => {
-  const csv=Overview.csv([{completedAt:'2026-12-04T06:30:00-06:00',job:'Job, "two"',worker:'=SUM(1,2)',field:'',equipment:'Tractor',
-    frequency:'weekly',note:'  @bad\nnew line',workerId:'hidden-private-id',photo:'https://not-used.example'}]);
-  assert.ok(csv.startsWith('\uFEFF"Completed at (Central)","Job","Checked off by","Field","Equipment","Frequency","Note"\r\n'));
-  assert.match(csv,/"Job, ""two""","'=SUM\(1,2\)","","Tractor","weekly","'  @bad\nnew line"/);
-  assert.equal(csv.includes('hidden-private-id'),false);
-  assert.equal(csv.includes('not-used.example'),false);
+test('long completion lists can show every result on the page without an export', () => {
+  const rows = Array.from({length:253}, (_, i) => ({job:'Job ' + (i + 1)}));
+  assert.deepEqual(Overview.page(null, Overview.pageSize), {rows:[], remaining:0});
+  const first = Overview.page(rows, Overview.pageSize);
+  assert.equal(first.rows.length, 100);
+  assert.equal(first.remaining, 153);
+  const next = Overview.page(rows, 2 * Overview.pageSize);
+  assert.equal(next.rows[199].job, 'Job 200');
+  assert.equal(next.remaining, 53);
+  assert.deepEqual(Overview.page(rows, 3 * Overview.pageSize), {rows, remaining:0});
+  assert.equal(Overview.csv, undefined);
+  const app = fs.readFileSync(path.join(__dirname,'../docs/app.js'),'utf8');
+  assert.doesNotMatch(app, /downloadOverview|text\/csv|Download completion CSV/i);
+  assert.match(app, /Show more completions/);
 });
 
 test('offline asset list and HTML load the same version of the overview', () => {

@@ -217,10 +217,33 @@ Run `setup` on the existing Apps Script project and deploy a new version at its 
 - **33–36:** Try creating an hours job without a machine or a positive interval. Verify due-soon and due thresholds against a synced machine. Check off the job, confirm the completion’s hours and the new baseline, and edit the latest completion hours as admin. For a machine without a reading, verify the unavailable label and enter hours manually as admin at check-off.
 - **37–38:** Verify the read-only sync locally on the box with existing access, the Workers free plan, and the brand on the Today and hours-job screens.
 
-### v1.6.2 admin overview and completion CSV
+### v1.6.1 notification rollout
 
-The admin Jobs screen separates **Now** (active open jobs, with overdue and supported blocker counts as subsets) from **Completed** (this week, last week, or a custom inclusive range). Ranges use recorded completion timestamps in America/Chicago. They don't change the current job counts. The Blocked filter only appears when the blocked-job backend is available.
+Alerts are opt-in per personal browser, with separate switches under **Settings → Alerts**. My Jobs (Today) no longer shows the controls. The v1.6.2 change is website-only and keeps each device’s existing alert choices. Signing in as a second worker makes that browser ineligible; using Admin and one worker account does not. Older previews with an ambiguous shared flag require an Admin sign-in in that browser and then explicit re-confirmation as the worker. “Not you?” or sign-out stops the old worker's alerts without clearing check-offs. Turning alerts back on requires personal-device confirmation. Revoking an approved browser prevents future dispatches. Alerts show counts only. New assignments wait two minutes after the last assignment (capped at ten minutes to avoid indefinite delay); ordinary edits send nothing. The morning summary is scheduled for 6:30 a.m. America/Chicago and only counts jobs in Due today. Empty mornings and engine-hour or overdue-only warnings do not notify. Allow normal delivery latency. Previously delivered OS notifications cannot be retracted remotely.
 
-The CSV uses the chosen dates and the recorded check-off worker, with Central time and the agreed visible columns only. No IDs, photo links, or unavailable label placeholders are exported. For new check-offs after setup, Field and Equipment display names are captured at completion; older records fall back to the linked job's current display names where available. Free-text cells are neutralized for spreadsheet formulas.
+Production notification setup is deliberately **not** in the normal website deployment. Configure it only after the release is approved:
 
-Deploy updated Apps Script to the existing web app before making the frontend live. Run `setupCompletionOverview` on the bound spreadsheet before publishing; it safely appends the three completion snapshot columns without changing access or deleting existing data. Test the week boundaries, a custom range, CSV output, and an admin-versus-crew sign-in in staging before deployment.
+1. Deploy the updated Apps Script to the existing web-app URL. It remains inert until the new configuration is present. No spreadsheet migration.
+2. Generate a dedicated VAPID keypair and a separate long random dispatch secret. Set Apps Script script properties `ALERT_VAPID_PUBLIC` and `ALERT_DISPATCH_SECRET`. Never copy private credentials into the repo, Sheets, or chat.
+3. From `push/`, install locked dependencies (`npm ci`). Deploy the separate `farm-jobs-push` Cloudflare Worker using `push/wrangler.jsonc`, not the existing website's config. Set Worker secrets `APPS_SCRIPT_URL` (existing /exec URL), `ALERT_DISPATCH_SECRET` (same value as Apps Script), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (a contact URL or mailto URI). The Worker has no public route and runs once per minute. No scheduler or account change is made by this PR. Set up a staging copy with separate keys and subscriptions for tests before using production.
+4. Publish the website after verifying the backend and Worker in staging. On Android and an iOS Home Screen installation, opt in on one personal device, check allow/deny, group two new assignments into one count-only alert, tap a single job alert, test a due-today summary and a no-due morning, then sign out, switch workers and revoke an approved device. Confirm a known shared browser cannot opt in and that existing offline check-offs survive the update.
+
+Dispatch claims each batch once. If the browser push provider fails, the batch is not resent late and may be missed. This is an optional reminder, not the job record. A provider marking an endpoint gone causes its registration to be removed.
+
+With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
+
+### v1.7.0 blocked-job reports
+
+Crew can report **Can’t do it** on an open assigned job. It remains open and keeps its due date; the block is visible to every current assignee. The reporter or an admin can clear it. On reassignment the active block follows the occurrence. Weekly and monthly blocks expire with the Chicago calendar period; engine-hour blocks survive date and hour edits until a new check-off or an explicit clear. No push alert is sent for a blocker.
+
+The app saves reports and clears to the existing offline queue. If another worker already blocked the job, keep the first active reason; preserve the later report in admin history. If a queued report reaches a completed, deleted, superseded or reassigned job, keep its reason in the history without changing the job. The reporter sees the outcome when it syncs. Clearing an old block does not touch a newer block.
+
+For rollout, deploy the updated Apps Script to the existing web app before publishing the frontend. No manual spreadsheet migration is required: the first accepted report creates the private JobBlocks tab. In staging, test online and offline reports, reconnect after another assignee completes the job, restart the app to verify the sync notice persists, clear as reporter or admin, and test a Chicago week rollover and an engine-hour check-off. Do not change the spreadsheet's sharing.
+
+### v1.8.0 admin overview
+
+The admin Jobs screen separates **Now** (active open jobs, with overdue and blocked as subsets) from **Completed** (this week, last week, or a custom inclusive range). The Blocked filter appears only when the blocked-job backend is available. The completion date range uses America/Chicago and does not change the current job counts. Longer lists can be expanded on the page.
+
+For new check-offs after setup, Field and Equipment names are captured at completion; older records use the linked job's current display names when available.
+
+Deploy Apps Script to the existing web app before making the frontend live. Run `setupCompletionOverview` on the bound sheet before publishing; it appends the three completion snapshot columns without changing access or deleting existing data. In staging, test week boundaries, custom dates, expanding longer lists, the Blocked filter, and admin versus crew sign-in.

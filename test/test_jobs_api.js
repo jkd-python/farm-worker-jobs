@@ -27,7 +27,8 @@ function fixture() {
     ],
     Completions: [],
     Fields: [],
-    Equipment: []
+    Equipment: [],
+    JobBlocks: []
   };
   const context = vm.createContext({
     Date: FixedDate, Recurrence, HEADERS, Merge,
@@ -43,16 +44,28 @@ function fixture() {
       for (const column of columns) if (Object.hasOwn(row, column)) target[column] = row[column];
       if (!row._sheetRow) tabs[tab].push(target);
     }),
-    sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1) }),
+    sheet_: tab => ({ deleteRow: index => tabs[tab].splice(index - 2, 1),
+      getParent: () => ({ getSheetByName: name => tabs[name] ? {} : null,
+        insertSheet: name => {
+          assert.equal(name, 'JobBlocks');
+          tabs[name] = [];
+          return { getRange: () => ({ setValues(values) { assert.equal(values[0][0], 'ReportID'); } }), setFrozenRows() {} };
+        }
+      })
+    }),
     PropertiesService: { getScriptProperties: () => ({
-      getProperties: () => ({}), deleteProperty() {}
+      getProperty: () => null, getProperties: () => ({}), deleteProperty() {}
     }) },
-    SpreadsheetApp: { flush() {} },
+    SpreadsheetApp: { flush() {}, getActiveSpreadsheet: () => ({getSheetByName: name => tabs[name] ? {} : null}) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Devices.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Overview.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Blocks.js'), 'utf8'), context);
+  context.ensureAppSecret_ = () => 'test-signing-key';
+  context.hmacHex_ = (value, key) => require('node:crypto').createHmac('sha256', key).update(value).digest('hex');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Alerts.js"), "utf8"), context);
   // Tokens stand in for authenticated worker IDs. Production auth is outside this fixture.
   context.requireWorker_ = body => tabs.Workers.find(worker => worker.WorkerID === body.token);
   return {
@@ -242,4 +255,75 @@ test('new check-offs snapshot display names and do not change when the job is ed
   const item=call('completionOverview','admin',{from:'2026-12-01',to:'2026-12-01'}).completions[0];
   assert.equal(item.field,'Old field');
   assert.equal(item.equipment,'Old equipment');
+});
+
+function blockInput(view, id, options) {
+  return { jobId: view.jobId, jobTitle: view.title, occurrence: view.blockKey, proof: view.blockProof,
+    reportId: id, reason: 'weather', note: 'Too wet at the gate.', ...options };
+}
+
+test('blocked is shared by assignees, keeps due dates, first reason wins and normal completion still succeeds', () => {
+  const { call, tabs } = fixture();
+  const before = call('myJobs','a').jobs.find(j=>j.jobId==='shared');
+  const b = call('myJobs','b').jobs.find(j=>j.jobId==='shared');
+  const first = blockInput(before,'report_0001');
+  assert.equal(call('saveBlock','b',first).ok,false,'proof is bound to assignee');
+  assert.equal(call('saveBlock','a',blockInput(before,'report_other',{reason:'other',note:' '})).ok,false);
+  assert.equal(call('saveBlock','a',first).outcome,'blocked');
+  assert.equal(call('saveBlock','a',first).outcome,'blocked','retry is idempotent');
+  assert.equal(tabs.JobBlocks.length,1);
+  const afterB = call('myJobs','b').jobs.find(j=>j.jobId==='shared');
+  assert.equal(afterB.blocked.reason,'Too wet / weather');
+  assert.equal(afterB.nextDueDate,b.nextDueDate);
+  assert.equal(afterB.blocked.canClear,false);
+  assert.equal(call('clearBlock','b',{jobId:'shared',blockId:first.reportId}).ok,false);
+  assert.equal(call('saveBlock','b',blockInput(b,'report_0002',{reason:'part'})).outcome,'already-blocked');
+  assert.equal(tabs.JobBlocks.length,2);
+  assert.equal(call('listJobs','b').ok,false);
+  assert.equal(call('listJobs','admin').blockHistory.length,2);
+  assert.equal(call('complete','b',{jobId:'shared',completionId:'complete_0001'}).ok,true);
+  assert.equal(call('myJobs','a').jobs.find(j=>j.jobId==='shared').blocked,undefined);
+  assert.equal(call('saveBlock','a',blockInput(before,'report_late')).outcome,'done');
+  assert.equal(tabs.Completions.length,1);
+});
+
+test('the reporter or admin can clear; reports from a prior week cannot block the new occurrence', () => {
+  const {call,nextWeek,tabs}=fixture();
+  const job=call('myJobs','a').jobs.find(j=>j.jobId==='solo');
+  const i=blockInput(job,'report_roll');
+  call('saveBlock','a',i);
+  assert.equal(call('clearBlock','a',{jobId:'solo',blockId:i.reportId}).ok,true);
+  assert.equal(call('myJobs','a').jobs.find(j=>j.jobId==='solo').blocked,undefined);
+  call('saveBlock','a',blockInput(job,'report_roll_2'));
+  nextWeek();
+  assert.equal(call('myJobs','a').jobs.find(j=>j.jobId==='solo').blocked,undefined);
+  assert.equal(call('saveBlock','a',blockInput(job,'report_stale')).outcome,'stale');
+  tabs.Jobs.splice(tabs.Jobs.findIndex(row=>row.JobID==='solo'),1);
+  assert.equal(call('saveBlock','a',blockInput(job,'report_deleted')).outcome,'removed');
+  assert.ok(call('listJobs','admin').blockHistory.some(row=>row.title==='Solo job' && row.outcome.includes('gone')));
+});
+
+test('engine-hour block survives calendar rollover, admin can clear, and reassignment keeps the block', () => {
+  const { call,tabs,nextWeek } = fixture();
+  tabs.Jobs.push({JobID:'engine',Title:'Hours job',Frequency:'hours',Assignees:'a',Active:'TRUE',LastDoneHours:25});
+  const before=call('myJobs','a').jobs.find(j=>j.jobId==='engine');
+  assert.equal(call('saveBlock','a',blockInput(before,'report_engine')).outcome,'blocked');
+  nextWeek();
+  tabs.Jobs.find(j=>j.JobID==='engine').Assignees='b';
+  tabs.Jobs.find(j=>j.JobID==='engine').LastDoneHours=26;
+  const b=call('myJobs','b').jobs.find(j=>j.jobId==='engine');
+  assert.equal(b.blocked.reason,'Too wet / weather');
+  assert.equal(call('clearBlock','admin',{jobId:'engine',blockId:b.blocked.id}).ok,true);
+  assert.equal(call('myJobs','b').jobs.find(j=>j.jobId==='engine').blocked,undefined);
+  assert.equal(call('saveBlock','a',blockInput(before,'report_reassigned')).outcome,'reassigned');
+});
+
+test('a deployed web app can open the blocker log through the Jobs store without an active spreadsheet', () => {
+  const { context, tabs } = fixture();
+  context.SpreadsheetApp.getActiveSpreadsheet = () => { throw Error('No active spreadsheet in this deployment'); };
+  delete tabs.JobBlocks;
+  assert.equal(context.blockRows_().length, 0);
+  context.ensureBlockTab_();
+  assert.ok(tabs.JobBlocks);
+  assert.equal(context.blockRows_().length, 0);
 });
