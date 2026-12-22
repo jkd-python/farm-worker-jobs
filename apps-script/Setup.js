@@ -40,7 +40,7 @@ var HEADERS = {
   Fields: ['DeereFieldId', 'Name', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName'],
   Equipment: ['DeereEquipmentId', 'PrincipalId', 'Name', 'Category', 'Type', 'Archived', 'LastSyncedAt', 'Notes', 'DisplayName', 'DisplayNameEdited', 'Model', 'EngineHours', 'EngineHoursAt'],
   Jobs: ['JobID', 'Title', 'Frequency', 'FieldTag', 'EquipmentTag', 'Assignees', 'Active', 'NextDueDate', 'Notes', 'DueDate', 'IntervalHours', 'LastDoneHours'],
-  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle', 'HoursAtCompletion'],
+  Completions: ['CompletionID', 'JobID', 'WorkerID', 'CompletedAt', 'Note', 'PhotoLink', 'WorkerName', 'ScheduledBefore', 'ScheduledAfter', 'JobFrequency', 'JobTitle', 'HoursAtCompletion', 'FieldDisplayAtCompletion', 'EquipmentDisplayAtCompletion', 'OverviewSnapshot'],
   Settings: ['SyncRequested', 'LastDeereSyncAt', 'LastDeereSyncStatus', 'LastDeereSyncCounts']
 };
 

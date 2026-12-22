@@ -10,7 +10,7 @@ const end = /\s+boot\(\);\s*\}\)\(\);\s*$/;
 assert.match(ed, end);
 const source = ed.replace(end, [
   '',
-  '  globalThis.harness = { route, screen, header, shell, state, alertUi, alertCtx };',
+  '  globalThis.harness = { route, screen, header, shell, freshOverview, state, alertUi, alertCtx };',
   '})();',
 ].join('\n'));
 
@@ -25,7 +25,7 @@ function flatten(n) { return [n].concat(...(n.children || []).map(flatten)); }
 function allText(n) { return flatten(n).map(x => x.textContent).join(' '); }
 function setup(role = 'worker') {
   const context = vm.createContext({
-    Today, location: { hash: '#/' },
+    Today, AdminOverview: require('../docs/overview'), location: { hash: '#/' },
     window: { FARM_JOBS_API_URL: 'https://mock.invalid/api', crypto: { getRandomValues() {} } },
     navigator: { onLine: true, serviceWorker: {} },
     Notification: {}, PushManager: {}, localStorage: { length: 0 },
@@ -126,9 +126,11 @@ test('admin tabs mark the active section and history and device settings start c
   ui.state.admin = { jobs: [], workers: [{ name: 'Bo' }], blockHistory: [], completions: [{ jobTitle: 'Fix' }],
     fields: [], equipment: [], sync: {} };
   ui.state.devices = {};
+  ui.state.overview = { ...ui.freshOverview(), rows: [] };
   for (const [name, label] of Object.entries({ adminJobs: 'Jobs', editJob: 'Jobs', people: 'People',
     editPerson: 'People', lists: 'Lists' })) {
     const page = ui.shell({ name });
+    if (name === 'adminJobs') assert.match(allText(page), /0 completions/);
     const tabs = page.children[1];
     assert.equal(tabs.className, 'admin-tabs');
     assert.equal(tabs.attrs['aria-label'], 'Admin');
