@@ -54,15 +54,15 @@ test('brand text pairs meet WCAG AA and gold is not text on white', () => {
   });
 });
 
-test('tap targets are at least 48px and the header logo is 72px with clear space', () => {
+test('tap targets are at least 48px and the header logo is 52px with clear space', () => {
   assert.match(css, /button\.primary,\s*button\.secondary,\s*button\.danger,\s*nav a,\s*nav button,\s*\.text-button,\s*\.card,\s*\.check,\s*input,\s*select,\s*textarea\s*\{[^}]*min-height:\s*48px/);
-  assert.match(css, /\.logo\s*\{[^}]*height:\s*72px/);
+  assert.match(css, /\.logo\s*\{[^}]*height:\s*52px/);
   const header = css.match(/\.header-inner\s*\{([^}]+)\}/)[1];
   const padding = header.match(/padding:\s*(\d+)px/)[1];
-  assert.ok(Number(padding) >= 72 * 0.08);
+  assert.ok(Number(padding) >= 52 * 0.08);
   const logo = css.match(/\.logo\s*\{([^}]+)\}/)[1];
   const margin = logo.match(/margin:\s*0\s+0\s+(\d+)px/)[1];
-  assert.ok(Number(margin) >= 72 * 0.08);
+  assert.ok(Number(margin) >= 52 * 0.08);
 });
 
 test('manifest, theme color, and precached icons are the Dickson Farm set', () => {
@@ -86,4 +86,8 @@ test('manifest, theme color, and precached icons are the Dickson Farm set', () =
     assert.ok(sw.indexOf(file) !== -1, file);
     assert.ok(fs.existsSync(path.join(root, 'docs', file)));
   });
+});
+
+test('due today uses the accent edge', () => {
+  assert.match(css, /\.card\.today\s*\{\s*border-left-color: var\(--accent\)/);
 });
