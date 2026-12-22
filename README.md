@@ -232,6 +232,10 @@ Dispatch claims each batch once. If the browser push provider fails, the batch i
 
 With push dependencies installed, run `node push/verify-worker.mjs` for a local encrypted-dispatch smoke test (no network sends).
 
+### v1.7.1 phone and admin polish
+
+Compact navigation, admin assignee names, faster access to Check off, and collapsible history and device settings. Find Not you? at the bottom of Settings.
+
 ### v1.7.0 blocked-job reports
 
 Crew can report **Can’t do it** on an open assigned job. It remains open and keeps its due date; the block is visible to every current assignee. The reporter or an admin can clear it. On reassignment the active block follows the occurrence. Weekly and monthly blocks expire with the Chicago calendar period; engine-hour blocks survive date and hour edits until a new check-off or an explicit clear. No push alert is sent for a blocker.
