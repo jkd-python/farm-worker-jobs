@@ -68,7 +68,7 @@ header {
 
 .logo {
   display: block;
-  height: 72px;
+  height: 52px;
   width: auto;
   margin: 0 0 8px;
 }
@@ -99,7 +99,22 @@ nav a, nav button, .text-button, a.tap {
 }
 
 header nav a, header nav button, header .text-button { color: var(--header-ink); }
-header nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 0.25em; }
+nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 0.25em; }
+
+header nav { gap: 0; justify-content: space-between; }
+header nav a { padding: 0; min-width: 48px; justify-content: center; }
+@media (max-width: 360px) {
+  header nav a { font-size: 0.9375rem; }
+}
+
+.app > .admin-tabs { margin-top: 0; border-bottom: 1px solid var(--line); }
+.admin-tabs a { flex: 1; justify-content: center; padding: 0; }
+
+:is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--header);
+  outline-offset: 2px;
+}
+header :focus-visible { outline-color: var(--header-ink); }
 
 label.tap {
   color: var(--ink);
@@ -150,7 +165,7 @@ h2 {
   color: var(--ink);
 }
 
-.card.due { border-left-color: var(--accent); }
+.card.today { border-left-color: var(--accent); }
 .card.overdue { border-left-color: var(--header); }
 
 .card strong {

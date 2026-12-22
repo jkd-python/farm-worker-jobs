@@ -218,6 +218,12 @@
 
   function shell(current) {
     var kids = [header(current)];
+    var tab = adminTab(current);
+    if (tab) {
+      kids.push(el('nav', { class: 'admin-tabs', 'aria-label': 'Admin' }, ['Jobs', 'People', 'Lists'].map(function (label) {
+        return el('a', { href: '#/admin/' + label.toLowerCase(), text: label, 'aria-current': label === tab ? 'page' : null });
+      })));
+    }
     var banner = bannerText();
     if (banner) kids.push(el('div', { class: 'banner', 'data-banner': '1', text: banner }));
     else kids.push(el('div', { class: 'banner', 'data-banner': '1', hidden: true }));
@@ -229,22 +235,23 @@
     return el('main', { class: 'app' }, kids);
   }
 
+  function adminTab(current) {
+    return isAdmin() && { adminJobs: 'Jobs', editJob: 'Jobs', people: 'People', editPerson: 'People', lists: 'Lists' }[current.name];
+  }
+
   function header(current) {
     var nav = [];
     if (state.worker) {
-      nav.push(el('a', { href: '#/', text: 'My jobs', 'aria-current': current.name === 'home' ? 'page' : null }));
+      nav.push(el('a', { href: '#/', text: isAdmin() ? 'All jobs' : 'My jobs', 'aria-current': current.name === 'home' ? 'page' : null }));
       nav.push(el('a', { href: '#/upcoming', text: 'Upcoming', 'aria-current': current.name === 'upcoming' ? 'page' : null }));
       if (isAdmin()) {
-        nav.push(el('a', { href: '#/admin/jobs', text: 'Jobs' }));
-        nav.push(el('a', { href: '#/admin/people', text: 'People' }));
-        nav.push(el('a', { href: '#/admin/lists', text: 'Lists' }));
+        nav.push(el('a', { href: '#/admin/jobs', text: 'Admin', 'aria-current': adminTab(current) ? 'page' : null }));
       }
       nav.push(el('a', { href: '#/settings', text: 'Settings', 'aria-current': current.name === 'settings' ? 'page' : null }));
-      nav.push(el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: function () { forgetWorker(); signOut(); } }));
     }
     return el('header', {}, [
       el('div', { class: 'header-inner' }, [
-        el('img', { class: 'logo', src: 'logo.png', alt: 'Dickson Farm, Hunter, ND', width: '82', height: '72' }),
+        el('img', { class: 'logo', src: 'logo.png', alt: 'Dickson Farm, Hunter, ND', width: '59', height: '52' }),
         state.worker ? el('p', { text: state.worker.name + (isAdmin() ? ' · admin' : '') }) : null,
         nav.length ? el('nav', {}, nav) : null
       ])
@@ -266,13 +273,24 @@
     return homeScreen();
   }
 
+  var expandedPanels = {};
+  function adminPanel(key, title, content) {
+    return el('details', {
+      open: expandedPanels[key],
+      onToggle: function (event) {
+        if (event.target.isConnected) expandedPanels[key] = event.target.open;
+      }
+    }, [el('summary', { class: 'tap', text: title }), content]);
+  }
+
   function settingsScreen() {
     return el('div', {}, [
       el('h2', { text: 'Settings' }),
       isAdmin() ? el('section', { class: 'card' }, [
         el('h3', { text: 'Alerts' }),
         el('p', { class: 'meta', text: 'To manage alerts, sign in as a worker on your personal device.' })
-      ]) : alertsPanel()
+      ]) : alertsPanel(),
+      el('button', { class: 'text-button', type: 'button', text: 'Not you?', onClick: function () { forgetWorker(); signOut(); } })
     ]);
   }
 
@@ -532,6 +550,7 @@
   }
 
   function signOut() {
+    expandedPanels = {};
     stopAlerts();
     alertUi.publicKey = '';
     alertUi.checked = false;
@@ -558,6 +577,10 @@
     var jobs = (state.jobs.items || []).filter(function (job) {
       return !isAdmin() || !state.workerFilter || String(job.assignees || job.assignee || '').split(',').includes(state.workerFilter);
     });
+    var names = Object.create(null);
+    if (isAdmin()) {
+      (state.jobs.workers || []).forEach(function (worker) { names[worker.workerId] = worker.name; });
+    }
     var groups = Today.group(jobs, new Date());
     var sections = upcoming ? [
       ['week', 'Next 7 days'],
@@ -587,7 +610,7 @@
       visible.length ? el('div', {}, visible.map(function (section) {
         return el('section', { class: 'today-section ' + section[0] }, [
           el('h3', { text: section[1] }),
-          el('div', {}, groups[section[0]].map(jobCard))
+          el('div', {}, groups[section[0]].map(function (job) { return jobCard(job, names); }))
         ]);
       })) : el('p', { class: 'meta', text: upcoming ? 'No upcoming jobs.' : 'No jobs due in the next 7 days.' }),
       !upcoming && state.online && state.worker && state.worker.role === 'worker' && state.picked && !readDeviceToken(state.worker.id)
@@ -598,13 +621,17 @@
         } }) : null,
       !upcoming && (groups.later.length || groups.serviceLater.length || groups.unscheduled.length)
         ? el('a', { class: 'tap', href: '#/upcoming', text: 'View all upcoming jobs' }) : null,
-      el('button', { class: 'secondary', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
+      el('button', { class: 'text-button', type: 'button', text: 'Refresh', onClick: function () { refreshJobs(); } })
     ]);
   }
 
-  function jobCard(job) {
+  function jobCard(job, names) {
     var pending = pendingFor(job.jobId);
     var bits = [el('strong', { text: job.title || 'Job' })];
+    if (isAdmin()) {
+      var assigned = assignedIds(job).map(function (id) { return names[id]; }).filter(Boolean).join(', ');
+      bits.push(el('div', { class: 'meta', text: assigned ? 'For: ' + assigned : 'Unassigned' }));
+    }
     if (job.fieldLabel) bits.push(el('div', { class: 'meta', text: 'Field: ' + job.fieldLabel }));
     if (job.equipmentLabel) bits.push(el('div', { class: 'meta', text: 'Equipment: ' + job.equipmentLabel }));
     bits.push(el('div', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: statusLine(job) }));
@@ -704,12 +731,14 @@
   }
 
   function jobScreen(id) {
+    var jobsLabel = isAdmin() ? 'All jobs' : 'My jobs';
+    var back = el('a', { class: 'tap', href: '#/', text: '‹ Back to ' + jobsLabel.toLowerCase() });
     var job = findJob(id);
     if (!job) {
       return el('section', {}, [
         el('h2', { text: 'Job' }),
-        el('p', { text: 'That job is not on this phone. Open My jobs once while you have a signal.' }),
-        el('a', { class: 'tap', href: '#/', text: 'Back to my jobs' })
+        el('p', { text: 'That job is not on this phone. Open ' + jobsLabel + ' once while you have a signal.' }),
+        back
       ]);
     }
     var pending = pendingFor(job.jobId);
@@ -730,6 +759,7 @@
       preview.hidden = false;
     });
     return el('section', {}, [
+      back,
       el('h2', { text: job.title || 'Job' }),
       el('p', { class: 'tag ' + (job.status === 'overdue' ? 'overdue' : ''), text: statusLine(job) }),
       job.fieldLabel ? el('p', { text: 'Field: ' + job.fieldLabel }) : null,
@@ -745,17 +775,17 @@
         job.frequency === 'hours' && isAdmin() ? el('input', { id: 'completion-hours', name: 'hoursAtCompletion',
           type: 'number', min: '0', step: 'any', placeholder: job.engineHours,
           required: job.engineHours == null }) : null,
-        el('label', { htmlFor: 'note', text: 'Note' }),
-        el('textarea', { id: 'note', name: 'note', maxlength: '2000' }),
-        el('label', { class: 'tap', htmlFor: 'photo', text: 'Photo' }),
-        file,
-        preview,
         el('button', {
           class: 'primary',
           type: 'submit',
           text: state.busy ? 'Saving…' : 'Check off',
           disabled: state.busy || (pending && !pending.error) || (job.frequency === 'hours' ? job.status === 'serviceLater' || (job.status === 'unavailable' && !isAdmin()) : !job.canCheckOff)
-        })
+        }),
+        el('label', { htmlFor: 'note', text: 'Note' }),
+        el('textarea', { id: 'note', name: 'note', maxlength: '2000' }),
+        el('label', { class: 'tap', htmlFor: 'photo', text: 'Photo' }),
+        file,
+        preview
       ]),
       pending && pending.error ? el('div', { class: 'row-actions' }, [
         el('button', { class: 'text-button', type: 'button', text: 'Try again', onClick: function () { retryPending(pending.id); } }),
@@ -1077,16 +1107,16 @@
           blockBadge(job)
         ]);
       })),
-      el('h2', { text: 'Recent block reports' }),
-      state.admin.blockHistory.length ? el('div', {}, state.admin.blockHistory.map(function (entry) {
-        return el('div', { class: 'list-line' }, [
-          el('strong', { text: (entry.title || 'Job') + ' · ' + entry.reason }),
-          el('small', { text: entry.worker + ' · ' + entry.reportedAt }),
-          el('small', { text: entry.outcome }), entry.note ? el('small', { text: entry.note }) : null
-        ]);
-      })) : el('p', { class: 'meta', text: 'None yet.' }),
-      el('h2', { text: 'Recent check-offs' }),
-      state.admin.completions.length ? el('div', {}, state.admin.completions.map(completionLine)) : el('p', { class: 'meta', text: 'None yet.' })
+      adminPanel('blockHistory', 'Recent block reports (' + state.admin.blockHistory.length + ')',
+        state.admin.blockHistory.length ? el('div', {}, state.admin.blockHistory.map(function (entry) {
+          return el('div', { class: 'list-line' }, [
+            el('strong', { text: (entry.title || 'Job') + ' · ' + entry.reason }),
+            el('small', { text: entry.worker + ' · ' + entry.reportedAt }),
+            el('small', { text: entry.outcome }), entry.note ? el('small', { text: entry.note }) : null
+          ]);
+        })) : el('p', { class: 'meta', text: 'None yet.' })),
+      adminPanel('completions', 'Recent check-offs (' + state.admin.completions.length + ')',
+        state.admin.completions.length ? el('div', {}, state.admin.completions.map(completionLine)) : el('p', { class: 'meta', text: 'None yet.' }))
     ]);
   }
 
@@ -1317,13 +1347,12 @@
 
   function deviceSettings() {
     var loading = deviceStatus();
-    if (loading) return el('section', {}, [el('h3', { text: 'Crew device approval' }), loading]);
+    if (loading) return loading;
     var required = state.devices.required;
     return el('section', {}, [
-      el('h3', { text: 'Crew device approval' }),
       el('p', { text: required
         ? 'On. Crew members need an approved browser or app installation. Admins still use their PIN.'
-        : 'Off. Open a crew member below to issue a setup code. Have everyone approve their browser or app installation before requiring approval.' }),
+        : 'Off. Open a crew member above to issue a setup code. Have everyone approve their browser or app installation before requiring approval.' }),
       el('div', { class: 'row-actions' }, [
         el('button', { class: 'secondary', type: 'button', disabled: state.deviceBusy,
           text: required ? 'Turn off required device approval' : 'Require approved crew devices', onClick: function () {
@@ -1398,14 +1427,14 @@
     if (hold) return el('section', {}, [hold]);
     return el('section', {}, [
       el('h2', { text: 'People' }),
-      deviceSettings(),
       el('a', { class: 'tap', href: '#/admin/person/new', text: 'Add a person' }),
       el('div', {}, state.admin.workers.map(function (worker) {
         return el('a', { class: 'card', href: '#/admin/person/' + encodeURIComponent(worker.workerId) }, [
           el('strong', { text: worker.name }),
           el('div', { class: 'meta', text: worker.role + (worker.active ? '' : ' · inactive') })
         ]);
-      }))
+      })),
+      adminPanel('devices', 'Crew device approval', deviceSettings())
     ]);
   }
 
@@ -1878,13 +1907,13 @@
     var binding = alertCtx.binding || {};
     var confirmation = el('input', { type: 'checkbox', disabled: alertUi.busy || !state.online });
     function toggle(key, label) {
-      return el('label', {}, [el('input', { type: 'checkbox', role: 'switch', checked: !!binding[key],
+      return el('label', { class: 'check' }, [el('input', { type: 'checkbox', role: 'switch', checked: !!binding[key],
         disabled: alertUi.busy || !state.online,
         onChange: function (event) { changeAlert(key, event.target.checked, confirmation.checked); }
       }), ' ' + label]);
     }
     return el('section', { class: 'card', 'aria-label': 'Alerts' }, [
-      title, binding.install ? null : el('label', {}, [confirmation, ' This is my personal device']),
+      title, binding.install ? null : el('label', { class: 'check' }, [confirmation, ' This is my personal device']),
       toggle('assignment', 'New assignment'), toggle('morning', 'Morning summary (6:30 a.m. Central)'),
       el('p', { class: 'meta', role: 'status', text: alertUi.message || (state.online ? 'Alerts show counts, not job names.' : 'Go online to change alerts.') })
     ]);
